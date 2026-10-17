@@ -165,14 +165,19 @@ pub fn load_icon_paths(runtime_dir: &Path) -> Result<IconPaths> {
 }
 
 fn extract_icon(data: &[u8], target_file: &Path) -> Result<PathBuf> {
-    if target_file.exists() {
-        debug!(
-            "skipping extraction for '{}', as it's already present",
-            target_file.display()
-        );
-    } else {
+    let needs_write = match std::fs::read(target_file) {
+        Ok(existing) => existing != data,
+        Err(_) => true,
+    };
+
+    if needs_write {
         std::fs::write(target_file, data)?;
         info!("extracted icon to: {}", target_file.display());
+    } else {
+        debug!(
+            "skipping extraction for '{}', as it's already up-to-date",
+            target_file.display()
+        );
     }
 
     Ok(target_file.to_owned())
