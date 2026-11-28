@@ -55,6 +55,8 @@ pub struct RawUIOptions {
 
     pub icon_paths: [[u16; MAX_FILE_PATH]; MAX_ICON_COUNT],
     pub icon_paths_count: i32,
+
+    pub light_icon_paths: [[u16; MAX_FILE_PATH]; MAX_ICON_COUNT],
 }
 // Take a look at the native.h header file for an explanation of the fields
 #[repr(C)]
@@ -84,6 +86,8 @@ extern "C" {
 pub struct Win32UIOptions<'a> {
     pub show_icon: bool,
     pub icon_paths: &'a Vec<(TrayIcon, String)>,
+    // Variants of `icon_paths` used when the taskbar is in light mode
+    pub light_icon_paths: &'a Vec<(TrayIcon, String)>,
     pub notification_icon_path: String,
 }
 
@@ -96,12 +100,22 @@ pub fn create(options: Win32UIOptions) -> Result<(Win32Remote, Win32EventLoop)> 
     // Convert the icon paths to the internal representation
     let mut icon_indexes: HashMap<TrayIcon, usize> = HashMap::new();
     let mut icons = Vec::new();
+    let mut light_icons = Vec::new();
     for (index, (tray_icon, path)) in options.icon_paths.iter().enumerate() {
         icon_indexes.insert(tray_icon.clone(), index);
         icons.push(path.clone());
+
+        // An empty path means there is no light variant for this icon
+        let light_path = options
+            .light_icon_paths
+            .iter()
+            .find(|(light_tray_icon, _)| light_tray_icon == tray_icon)
+            .map(|(_, path)| path.clone())
+            .unwrap_or_default();
+        light_icons.push(light_path);
     }
 
-    let eventloop = Win32EventLoop::new(handle.clone(), icons, options.show_icon);
+    let eventloop = Win32EventLoop::new(handle.clone(), icons, light_icons, options.show_icon);
     let remote = Win32Remote::new(
         handle,
         icon_indexes,
@@ -111,11 +125,23 @@ pub fn create(options: Win32UIOptions) -> Result<(Win32Remote, Win32EventLoop)> 
     Ok((remote, eventloop))
 }
 
+fn to_raw_icon_paths(paths: &[String]) -> Result<[[u16; MAX_FILE_PATH]; MAX_ICON_COUNT]> {
+    let mut raw_paths: [[u16; MAX_FILE_PATH]; MAX_ICON_COUNT] =
+        [[0; MAX_FILE_PATH]; MAX_ICON_COUNT];
+    for (raw_path, path) in raw_paths.iter_mut().zip(paths.iter()) {
+        let wide_path = WideCString::from_str(path)?;
+        let len = min(wide_path.len(), MAX_FILE_PATH - 1);
+        raw_path[0..len].clone_from_slice(&wide_path.as_slice()[..len]);
+    }
+    Ok(raw_paths)
+}
+
 pub struct Win32EventLoop {
     handle: Arc<AtomicPtr<c_void>>,
 
     show_icon: bool,
     icons: Vec<String>,
+    light_icons: Vec<String>,
 
     // Internal
     event_callback: LazyCell<UIEventCallback>,
@@ -123,10 +149,16 @@ pub struct Win32EventLoop {
 }
 
 impl Win32EventLoop {
-    pub(crate) fn new(handle: Arc<AtomicPtr<c_void>>, icons: Vec<String>, show_icon: bool) -> Self {
+    pub(crate) fn new(
+        handle: Arc<AtomicPtr<c_void>>,
+        icons: Vec<String>,
+        light_icons: Vec<String>,
+        show_icon: bool,
+    ) -> Self {
         Self {
             handle,
             icons,
+            light_icons,
             show_icon,
             event_callback: LazyCell::new(),
             init_thread_id: LazyCell::new(),
@@ -143,18 +175,14 @@ impl UIEventLoop for Win32EventLoop {
         }
 
         // Convert the icon paths to the raw representation
-        let mut icon_paths: [[u16; MAX_FILE_PATH]; MAX_ICON_COUNT] =
-            [[0; MAX_FILE_PATH]; MAX_ICON_COUNT];
-        for (i, icon_path) in icon_paths.iter_mut().enumerate().take(self.icons.len()) {
-            let wide_path = WideCString::from_str(&self.icons[i])?;
-            let len = min(wide_path.len(), MAX_FILE_PATH - 1);
-            icon_path[0..len].clone_from_slice(&wide_path.as_slice()[..len]);
-        }
+        let icon_paths = to_raw_icon_paths(&self.icons)?;
+        let light_icon_paths = to_raw_icon_paths(&self.light_icons)?;
 
         let options = RawUIOptions {
             show_icon: i32::from(self.show_icon),
             icon_paths,
             icon_paths_count: self.icons.len() as i32,
+            light_icon_paths,
         };
 
         let mut error_code = 0;

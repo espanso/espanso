@@ -30,7 +30,7 @@ use crate::{
     lock::acquire_worker_lock,
 };
 
-use self::ui::util::convert_icon_paths_to_tray_vec;
+use self::ui::util::{convert_icon_paths_to_tray_vec, convert_light_icon_paths_to_tray_vec};
 
 use super::{CliModule, CliModuleArgs};
 
@@ -111,6 +111,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
     let (remote, mut eventloop) = espanso_ui::create_ui(espanso_ui::UIOptions {
         show_icon: config_store.default().show_icon(),
         icon_paths: convert_icon_paths_to_tray_vec(&icon_paths),
+        light_icon_paths: convert_light_icon_paths_to_tray_vec(&icon_paths),
         notification_icon_path: icon_paths
             .logo
             .as_ref()
