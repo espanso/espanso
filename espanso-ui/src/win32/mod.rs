@@ -110,8 +110,7 @@ pub fn create(options: Win32UIOptions) -> Result<(Win32Remote, Win32EventLoop)> 
             .light_icon_paths
             .iter()
             .find(|(light_tray_icon, _)| light_tray_icon == tray_icon)
-            .map(|(_, path)| path.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, path)| path.clone());
         light_icons.push(light_path);
     }
 
