@@ -41,3 +41,17 @@ pub fn convert_icon_paths_to_tray_vec(icon_paths: &IconPaths) -> Vec<(TrayIcon, 
 
     paths
 }
+
+pub fn convert_light_icon_paths_to_tray_vec(icon_paths: &IconPaths) -> Vec<(TrayIcon, String)> {
+    let mut paths = Vec::new();
+
+    if let Some(normal) = &icon_paths.tray_icon_normal_light {
+        paths.push((TrayIcon::Normal, normal.to_string_lossy().to_string()));
+    }
+
+    if let Some(disabled) = &icon_paths.tray_icon_disabled_light {
+        paths.push((TrayIcon::Disabled, disabled.to_string_lossy().to_string()));
+    }
+
+    paths
+}

@@ -27,6 +27,10 @@ const LOGO_NO_BACKGROUND_BINARY: &[u8] = include_bytes!("res/logo_no_background.
 #[cfg(target_os = "windows")]
 const WINDOWS_NORMAL_DARK_ICO_BINARY: &[u8] = include_bytes!("res/windows/normal_dark.ico");
 #[cfg(target_os = "windows")]
+const WINDOWS_NORMAL_LIGHT_ICO_BINARY: &[u8] = include_bytes!("res/windows/normal_light.ico");
+#[cfg(target_os = "windows")]
+const WINDOWS_DISABLED_LIGHT_ICO_BINARY: &[u8] = include_bytes!("res/windows/disabled_light.ico");
+#[cfg(target_os = "windows")]
 const WINDOWS_DISABLED_DARK_ICO_BINARY: &[u8] = include_bytes!("res/windows/disabled_dark.ico");
 #[cfg(target_os = "windows")]
 const WINDOWS_LOGO_ICO_BINARY: &[u8] = include_bytes!("res/windows/logo.ico");
@@ -57,6 +61,10 @@ pub struct IconPaths {
     pub tray_icon_disabled: Option<PathBuf>,
     pub tray_icon_system_disabled: Option<PathBuf>,
 
+    // Variants used when the system tray has a light background
+    pub tray_icon_normal_light: Option<PathBuf>,
+    pub tray_icon_disabled_light: Option<PathBuf>,
+
     pub accessibility_image_1: Option<PathBuf>,
     pub accessibility_image_2: Option<PathBuf>,
     pub tray_explain_image: Option<PathBuf>,
@@ -84,6 +92,14 @@ pub fn load_icon_paths(runtime_dir: &Path) -> Result<IconPaths> {
         tray_icon_disabled: Some(extract_icon(
             WINDOWS_DISABLED_DARK_ICO_BINARY,
             &runtime_dir.join("disabledv2.ico"),
+        )?),
+        tray_icon_normal_light: Some(extract_icon(
+            WINDOWS_NORMAL_LIGHT_ICO_BINARY,
+            &runtime_dir.join("normal_lightv2.ico"),
+        )?),
+        tray_icon_disabled_light: Some(extract_icon(
+            WINDOWS_DISABLED_LIGHT_ICO_BINARY,
+            &runtime_dir.join("disabled_lightv2.ico"),
         )?),
         logo: Some(extract_icon(ICON_BINARY, &runtime_dir.join("iconv2.png"))?),
         logo_no_background: Some(extract_icon(

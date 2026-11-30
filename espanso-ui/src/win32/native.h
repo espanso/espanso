@@ -36,6 +36,11 @@ typedef struct {
 
     wchar_t icon_paths[MAX_ICON_COUNT][MAX_FILE_PATH];
     int32_t icon_paths_count;
+
+    // Optional variants of `icon_paths` (same indexes) used when the Windows
+    // taskbar is in light mode. An empty string means "no light variant", in
+    // which case the default icon is used regardless of the theme.
+    wchar_t light_icon_paths[MAX_ICON_COUNT][MAX_FILE_PATH];
 } UIOptions;
 
 typedef struct {

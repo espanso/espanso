@@ -50,6 +50,9 @@ pub trait UIEventLoop {
 pub struct UIOptions {
     pub show_icon: bool,
     pub icon_paths: Vec<(TrayIcon, String)>,
+    // Optional variants of `icon_paths` to use when the system tray has a light
+    // background. Currently only used on Windows.
+    pub light_icon_paths: Vec<(TrayIcon, String)>,
     pub notification_icon_path: Option<String>,
 }
 
@@ -58,6 +61,7 @@ impl Default for UIOptions {
         Self {
             show_icon: true,
             icon_paths: Vec::new(),
+            light_icon_paths: Vec::new(),
             notification_icon_path: None,
         }
     }
@@ -68,6 +72,7 @@ pub fn create_ui(options: UIOptions) -> Result<(Box<dyn UIRemote>, Box<dyn UIEve
     let (remote, eventloop) = win32::create(win32::Win32UIOptions {
         show_icon: options.show_icon,
         icon_paths: &options.icon_paths,
+        light_icon_paths: &options.light_icon_paths,
         notification_icon_path: options
             .notification_icon_path
             .ok_or_else(|| UIError::MissingOption("notification icon".to_string()))?,
