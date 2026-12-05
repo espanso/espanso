@@ -63,7 +63,26 @@ fn build_native() {
             "The tool found is not of the MSVC family, did you install Visual Studio?"
         );
 
-        // Compile wxWidgets
+        // Compile wxWidgets for the Cargo target. An x64 host cross-compiling
+        // to ARM64 must use the x64_arm64 vcvars environment, not vcvars64.
+        let target_arch =
+            std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".to_string());
+        let (vcvars_arch, target_cpu, _) = match target_arch.as_str() {
+            "x86_64" => ("x64", "X64", "x64"),
+            "aarch64" => {
+                let vcvars_arch = if std::env::consts::ARCH == "aarch64" {
+                    "arm64"
+                } else {
+                    "x64_arm64"
+                };
+                (vcvars_arch, "ARM64", "arm64")
+            }
+            other => panic!("unsupported Windows target arch {other}"),
+        };
+        println!(
+            "wxWidgets target arch {target_arch}: vcvars {vcvars_arch}, TARGET_CPU={target_cpu}"
+        );
+
         let mut vcvars_path = None;
         let mut current_root = tool.path();
         while let Some(parent) = current_root.parent() {
@@ -71,7 +90,7 @@ fn build_native() {
                 .join("VC")
                 .join("Auxiliary")
                 .join("Build")
-                .join("vcvars64.bat");
+                .join("vcvarsall.bat");
             if target.exists() {
                 vcvars_path = Some(target);
                 break;
@@ -79,7 +98,9 @@ fn build_native() {
             current_root = parent;
         }
 
-        let vcvars_path = vcvars_path.expect("unable to find vcvars64.bat file");
+        let vcvars_path = vcvars_path.expect("unable to find vcvarsall.bat file");
+        let vcvars_path_arg = vcvars_path.to_string_lossy().to_string();
+        let target_cpu_arg = format!("TARGET_CPU={target_cpu}");
         println!("vsvars folder: {}", vcvars_path.display());
         let mut handle = Command::new("cmd")
             .current_dir(
@@ -91,13 +112,14 @@ fn build_native() {
             )
             .args([
                 "/k",
-                &vcvars_path.to_string_lossy(),
+                vcvars_path_arg.as_str(),
+                vcvars_arch,
                 "&",
                 "nmake",
                 "/f",
                 "makefile.vc",
                 "BUILD=release",
-                "TARGET_CPU=X64",
+                target_cpu_arg.as_str(),
                 "&",
                 "exit",
             ])
@@ -108,25 +130,35 @@ fn build_native() {
             .expect("unable to wait for nmake command")
             .success()
         {
-            panic!("nmake returned non-zero exit code!");
+            panic!("nmake returned non-zero exit code for TARGET_CPU={target_cpu}!");
         }
     }
+
+    let target_arch =
+        std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".to_string());
+    let arch_dir = match target_arch.as_str() {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        other => panic!("unsupported Windows target arch {other}"),
+    };
 
     println!("wxWidgets will be compiled into: {}", out_wx_dir.display());
 
     // Make sure wxWidgets is compiled
-    if !out_wx_dir
+    let wx_build_dir = out_wx_dir
         .join("build")
         .join("msw")
-        .join("vc_mswu_x64")
-        .is_dir()
-    {
-        panic!("wxWidgets is not compiled correctly, missing 'build/msw/vc_mswu_x64' directory")
+        .join(format!("vc_mswu_{arch_dir}"));
+    if !wx_build_dir.is_dir() {
+        panic!(
+            "wxWidgets is not compiled correctly, missing '{}' directory",
+            wx_build_dir.display()
+        )
     }
 
     let wx_include_dir = out_wx_dir.join("include");
     let wx_include_msvc_dir = wx_include_dir.join("msvc");
-    let wx_lib_dir = out_wx_dir.join("lib").join("vc_x64_lib");
+    let wx_lib_dir = out_wx_dir.join("lib").join(format!("vc_{arch_dir}_lib"));
 
     cc::Build::new()
         .cpp(true)

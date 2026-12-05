@@ -20,9 +20,14 @@ function Main {
         Write-Error "Could not find executable $env:EXEC_PATH`n"
     }
 
-    # Find vcruntime140_1.dll
-    $vcruntime_dll = Get-ChildItem -Path "C:\Program Files\Microsoft Visual Studio" -Recurse -Filter "vcruntime140_1.dll" |
-        Where-Object { $_.FullName -like "*\VC\Redist\MSVC\*" -and $_.FullName -like "*\x64\*" } |
+    # Find vcruntime140_1.dll. Build Tools installs under Program Files (x86).
+    # Skip the OneCore redist so the desktop CRT is bundled.
+    $vsRoots = @(
+        "C:\Program Files\Microsoft Visual Studio",
+        "C:\Program Files (x86)\Microsoft Visual Studio"
+    ) | Where-Object { Test-Path $_ }
+    $vcruntime_dll = Get-ChildItem -Path $vsRoots -Recurse -Filter "vcruntime140_1.dll" -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -like "*\VC\Redist\MSVC\*" -and $_.FullName -like "*\x64\*" -and $_.FullName -notlike "*\onecore\*" } |
         Select-Object -First 1 -ExpandProperty FullName
 
     # Fail if it doesn't exists
