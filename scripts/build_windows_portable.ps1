@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 $TARGET_DIR = "target/windows/portable"
 $RESOURCE_DIR = "target/windows/resources"
 
+. "$PSScriptRoot\windows_package_arch.ps1"
+
 # Check if the resources were previously built
 if (-not (Test-Path $RESOURCE_DIR)) {
     Write-Error "You need to build the windows resources first.`nPlease run scripts/build_windows_resources.ps1"
@@ -63,7 +65,10 @@ STD console handles on Windows.
     $readmeContent | Out-File "$TARGET_DIR/README.txt" -Encoding UTF8
 
     Rename-Item -Path $TARGET_DIR -NewName espanso-portable
-    Compress-Archive target/windows/espanso-portable target/windows/Espanso-Win-Portable-x86_64.zip -Force
+    $arch = Get-PeMachineArch "target\windows\espanso-portable\espansod.exe"
+    $zipPath = "target/windows/Espanso-Win-Portable-$($arch.Name).zip"
+    Write-Output "Creating portable archive $zipPath"
+    Compress-Archive target/windows/espanso-portable $zipPath -Force
 
     Write-Output "Espanso Portable created!"
 }
