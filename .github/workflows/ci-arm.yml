@@ -66,13 +66,49 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          # runner.os is "Windows" for both x64 and ARM64, so include the arch.
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
       - uses: actions/checkout@main
       #   - name: Format
       #     run: cargo fmt --all -- --check
+      - name: Test
+        run: |
+          cargo test \
+            --release \
+            --workspace \
+            --exclude espanso-modulo \
+            --exclude espanso-ipc \
+            --no-default-features \
+            --features native-tls
       - name: Build
         run: |
-          cargo build
+          cargo build \
+            -p espanso \
+            --release \
+            --no-default-features \
+            --features modulo,native-tls
       - name: Clippy
-        run: cargo clippy -- --deny warnings
+        run: cargo clippy -p espanso --release --no-default-features --features modulo,native-tls -- --deny warnings
+      - name: Build resources
+        shell: pwsh
+        run: |
+          $env:EXEC_PATH = "target\release\espanso.exe"
+          scripts\build_windows_resources.ps1
+      - name: Download and install Inno Setup
+        run: choco install innosetup --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          Install-Module -Name 'PSTOML' -Force
+          scripts\build_windows_installer.ps1
+      - name: Build portable mode archive
+        shell: pwsh
+        run: |
+          scripts\build_windows_portable.ps1
+      - uses: actions/upload-artifact@main
+        with:
+          name: Windows ARM64 Artifacts
+          path: |
+            target/windows/Espanso-Win-Installer-aarch64.exe
+            target/windows/Espanso-Win-Portable-aarch64.zip
 

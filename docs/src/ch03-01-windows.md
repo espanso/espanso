@@ -98,6 +98,8 @@ This will generate the installer in the `target/windows` directory.
 The filename includes the architecture of `espansod.exe` (`x86_64` or `aarch64`).
 The same packaging scripts work for a native ARM64 build and for an x64
 (or x64-hosted ARM64) build; they read the PE machine type of the executable.
+The `windows-arm` jobs run on `windows-11-arm` and publish
+`Espanso-Win-Installer-aarch64.exe` and `Espanso-Win-Portable-aarch64.zip`.
 
 ### 3. Portable mode bundle
 

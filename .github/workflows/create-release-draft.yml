@@ -132,6 +132,83 @@ jobs:
         run: |
           gh release upload ${{ needs.extract-version.outputs.espanso_version }} Espanso-Win-Installer-x86_64.exe Espanso-Win-Portable-x86_64.zip
 
+  windows-arm:
+    needs: ["extract-version", "create-release"]
+    runs-on: windows-11-arm
+    continue-on-error: false
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/cache@main
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - uses: actions/checkout@main
+      - name: Print target version
+        run: |
+          echo Using version ${{ needs.extract-version.outputs.espanso_version }}
+      - name: Test
+        run: |
+          cargo test \
+            --release \
+            --workspace \
+            --exclude espanso-modulo \
+            --exclude espanso-ipc \
+            --no-default-features \
+            --features native-tls
+      - name: Build
+        run: |
+          cargo build \
+            -p espanso \
+            --no-default-features \
+            --features modulo,native-tls \
+            --release
+      - name: Build resources
+        shell: pwsh
+        run: |
+          $env:EXEC_PATH = "target\release\espanso.exe"
+          scripts\build_windows_resources.ps1
+      - name: Download and install Inno Setup
+        run: choco install innosetup --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+          Install-Module -Name 'PSTOML' -Force
+          scripts\build_windows_installer.ps1
+      - name: Build portable mode archive
+        shell: pwsh
+        run: |
+          scripts\build_windows_portable.ps1
+      - uses: actions/upload-artifact@main
+        id: upload-artifact-windows-arm
+        name: upload-unsigned-artifact
+        with:
+          name: Windows ARM64 Artifacts
+          path: |
+            target/windows/Espanso-Win-Installer-aarch64.exe
+            target/windows/Espanso-Win-Portable-aarch64.zip
+      - id: sign-windows-arm-release
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: "${{ secrets.SIGNPATH_API_TOKEN }}"
+          organization-id: "e86b1459-62fc-4c7c-aac9-185d60749a03"
+          project-slug: "espanso"
+          signing-policy-slug: "release-signing"
+          github-artifact-id: ${{ steps.upload-artifact-windows-arm.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: "."
+          parameters: |
+            version: "${{ needs.extract-version.outputs.espanso_version }}"
+      - name: Upload artifacts to Github Releases
+        run: |
+          gh release upload ${{ needs.extract-version.outputs.espanso_version }} Espanso-Win-Installer-aarch64.exe Espanso-Win-Portable-aarch64.zip
+
   linux-x11:
     needs: ["extract-version", "create-release"]
     runs-on: ubuntu-latest

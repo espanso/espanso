@@ -29,6 +29,20 @@ const WX_WIDGETS_ARCHIVE_NAME: &str = "wxWidgets-3.1.5-patched-version-3.zip";
 const WX_WIDGETS_BUILD_OUT_DIR_ENV_NAME: &str = "WX_WIDGETS_BUILD_OUT_DIR";
 
 #[cfg(target_os = "windows")]
+fn wx_lib_dir_is_built(lib_dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(lib_dir) else {
+        return false;
+    };
+    entries.filter_map(Result::ok).any(|entry| {
+        entry
+            .path()
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("lib"))
+    })
+}
+
+#[cfg(target_os = "windows")]
 fn build_native() {
     use std::process::Command;
 
@@ -47,6 +61,27 @@ fn build_native() {
     };
     let out_wx_dir = out_dir.join("wx");
 
+    let target_arch =
+        std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".to_string());
+    let (vcvars_arch, target_cpu, arch_dir) = match target_arch.as_str() {
+        "x86_64" => ("x64", "X64", "x64"),
+        "aarch64" => {
+            let vcvars_arch = if std::env::consts::ARCH == "aarch64" {
+                "arm64"
+            } else {
+                "x64_arm64"
+            };
+            (vcvars_arch, "ARM64", "arm64")
+        }
+        other => panic!("unsupported Windows target arch {other}"),
+    };
+
+    let wx_build_dir = out_wx_dir
+        .join("build")
+        .join("msw")
+        .join(format!("vc_mswu_{arch_dir}"));
+    let wx_lib_dir = out_wx_dir.join("lib").join(format!("vc_{arch_dir}_lib"));
+
     if !out_wx_dir.is_dir() {
         // Extract the wxWidgets archive
         let wx_archive =
@@ -56,7 +91,9 @@ fn build_native() {
         archive
             .extract(&out_wx_dir)
             .expect("unable to extract wxWidgets source dir");
+    }
 
+    if !wx_build_dir.is_dir() || !wx_lib_dir_is_built(&wx_lib_dir) {
         let tool = cc::Build::new().get_compiler();
         assert!(
             tool.is_like_msvc(),
@@ -65,20 +102,6 @@ fn build_native() {
 
         // Compile wxWidgets for the Cargo target. An x64 host cross-compiling
         // to ARM64 must use the x64_arm64 vcvars environment, not vcvars64.
-        let target_arch =
-            std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".to_string());
-        let (vcvars_arch, target_cpu, _) = match target_arch.as_str() {
-            "x86_64" => ("x64", "X64", "x64"),
-            "aarch64" => {
-                let vcvars_arch = if std::env::consts::ARCH == "aarch64" {
-                    "arm64"
-                } else {
-                    "x64_arm64"
-                };
-                (vcvars_arch, "ARM64", "arm64")
-            }
-            other => panic!("unsupported Windows target arch {other}"),
-        };
         println!(
             "wxWidgets target arch {target_arch}: vcvars {vcvars_arch}, TARGET_CPU={target_cpu}"
         );
@@ -125,40 +148,31 @@ fn build_native() {
             ])
             .spawn()
             .expect("failed to execute nmake");
-        if !handle
-            .wait()
-            .expect("unable to wait for nmake command")
-            .success()
-        {
-            panic!("nmake returned non-zero exit code for TARGET_CPU={target_cpu}!");
-        }
+        assert!(
+            handle
+                .wait()
+                .expect("unable to wait for nmake command")
+                .success(),
+            "nmake returned non-zero exit code for TARGET_CPU={target_cpu}!"
+        );
     }
-
-    let target_arch =
-        std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_else(|_| "x86_64".to_string());
-    let arch_dir = match target_arch.as_str() {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        other => panic!("unsupported Windows target arch {other}"),
-    };
 
     println!("wxWidgets will be compiled into: {}", out_wx_dir.display());
 
-    // Make sure wxWidgets is compiled
-    let wx_build_dir = out_wx_dir
-        .join("build")
-        .join("msw")
-        .join(format!("vc_mswu_{arch_dir}"));
-    if !wx_build_dir.is_dir() {
-        panic!(
-            "wxWidgets is not compiled correctly, missing '{}' directory",
-            wx_build_dir.display()
-        )
-    }
+    // Make sure wxWidgets is compiled for this architecture, not merely extracted.
+    assert!(
+        wx_build_dir.is_dir(),
+        "wxWidgets is not compiled correctly, missing '{}' directory",
+        wx_build_dir.display()
+    );
+    assert!(
+        wx_lib_dir_is_built(&wx_lib_dir),
+        "wxWidgets is not compiled correctly, missing libraries in '{}'",
+        wx_lib_dir.display()
+    );
 
     let wx_include_dir = out_wx_dir.join("include");
     let wx_include_msvc_dir = wx_include_dir.join("msvc");
-    let wx_lib_dir = out_wx_dir.join("lib").join(format!("vc_{arch_dir}_lib"));
 
     cc::Build::new()
         .cpp(true)
