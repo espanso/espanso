@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 $TARGET_DIR = "target/windows/portable"
 $RESOURCE_DIR = "target/windows/resources"
 
+. "$PSScriptRoot\windows_package_arch.ps1"
+
 # Check if the resources were previously built
 if (-not (Test-Path $RESOURCE_DIR)) {
     Write-Error "You need to build the windows resources first.`nPlease run scripts/build_windows_resources.ps1"
@@ -26,8 +28,9 @@ function Main {
         Remove-Item "target/windows/espanso-portable" -Recurse -Force
     }
 
-    # Copy the resources directory
+    # Copy the resources directory, excluding any installer script generated in it
     Copy-Item -Path $RESOURCE_DIR -Destination $TARGET_DIR -Recurse -Force
+    Remove-Item -Path "$TARGET_DIR/setupscript.iss" -Force -ErrorAction SilentlyContinue
 
     # Create the launcher script
     $launcherContent = 'start espansod.exe launcher'
@@ -63,7 +66,10 @@ STD console handles on Windows.
     $readmeContent | Out-File "$TARGET_DIR/README.txt" -Encoding UTF8
 
     Rename-Item -Path $TARGET_DIR -NewName espanso-portable
-    Compress-Archive target/windows/espanso-portable target/windows/Espanso-Win-Portable-x86_64.zip -Force
+    $arch = Get-PeMachineArch "target\windows\espanso-portable\espansod.exe"
+    $zipPath = "target/windows/Espanso-Win-Portable-$($arch.Name).zip"
+    Write-Output "Creating portable archive $zipPath"
+    Compress-Archive target/windows/espanso-portable $zipPath -Force
 
     Write-Output "Espanso Portable created!"
 }
