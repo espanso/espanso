@@ -141,6 +141,7 @@ FormFrame::FormFrame(const wxString &title, const wxPoint &pos,
     }
 
     submit = new wxButton(panel, ID_Submit, "Submit");
+    submit->Bind(wxEVT_SET_FOCUS, &FormFrame::HandleNormalFocus, this);
     vbox->Add(submit, 1, wxEXPAND | wxALL, PADDING);
 
     helpText =
