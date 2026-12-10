@@ -27,7 +27,12 @@
 #include <vector>
 
 // https://docs.wxwidgets.org/stable/classwx_frame.html
+#ifdef __WXOSX__
+// wxFRAME_TOOL_WINDOW makes wx create an NSPanel, which Activate() shows non-activating
+const long DEFAULT_STYLE = wxSTAY_ON_TOP | wxCLOSE_BOX | wxCAPTION | wxFRAME_TOOL_WINDOW;
+#else
 const long DEFAULT_STYLE = wxSTAY_ON_TOP | wxCLOSE_BOX | wxCAPTION;
+#endif
 
 const int PADDING = 5;
 const int MULTILINE_MIN_HEIGHT = 100;
