@@ -19,7 +19,7 @@
 
 use espanso_info::AppInfoProvider;
 
-use super::*;
+use super::{AppInfo, AppInfoContext, Arc, Config, ConfigContext, Context};
 use crate::cli::worker::config::ConfigManager;
 
 pub struct DefaultContext<'a> {

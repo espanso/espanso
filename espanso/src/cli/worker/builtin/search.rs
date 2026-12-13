@@ -30,7 +30,7 @@ pub fn create_match_trigger_search_bar(
     BuiltInMatch {
         id: generate_next_builtin_id(),
         label: "Open search bar",
-        triggers: trigger.map(|trigger| vec![trigger]).unwrap_or_default(),
+        triggers: trigger.into_iter().collect(),
         hotkey,
         action: |_| EventType::ShowSearchBar,
     }

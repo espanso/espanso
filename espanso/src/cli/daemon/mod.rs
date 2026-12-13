@@ -29,7 +29,10 @@ use log::{error, info, warn};
 
 use crate::{
     cli::util::{prevent_running_as_root_on_macos, CommandExt},
-    common_flags::*,
+    common_flags::{
+        WORKER_START_REASON_CONFIG_CHANGED, WORKER_START_REASON_KEYBOARD_LAYOUT_CHANGED,
+        WORKER_START_REASON_MANUAL,
+    },
     exit_code::{
         DAEMON_ALREADY_RUNNING, DAEMON_FATAL_CONFIG_ERROR, DAEMON_GENERAL_ERROR, DAEMON_SUCCESS,
         WORKER_ERROR_EXIT_NO_CODE, WORKER_EXIT_ALL_PROCESSES, WORKER_RESTART, WORKER_SUCCESS,

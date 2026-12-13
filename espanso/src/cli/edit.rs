@@ -192,7 +192,7 @@ pub fn open_editor(file_path: &Path) -> bool {
             false
         }
     } else {
-        println!("Error: could not start editor at: {}", editor);
+        println!("Error: could not start editor at: {editor}");
         false
     }
 }

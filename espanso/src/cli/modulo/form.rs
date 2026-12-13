@@ -19,7 +19,7 @@
 
 use crate::icon::IconPaths;
 use clap::ArgMatches;
-use espanso_modulo::form::*;
+use espanso_modulo::form::{config, generator, show};
 
 pub fn form_main(matches: &ArgMatches, _icon_paths: &IconPaths) -> i32 {
     let as_json: bool = matches.is_present("json");
