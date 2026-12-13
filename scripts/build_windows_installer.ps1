@@ -8,8 +8,9 @@ $ErrorActionPreference = "Stop"
 
 # Define constants
 $INSTALLER_NAME = "Espanso-Win-Installer"
-$ARCH = "x86_64"
 $RESOURCE_DIR = "target/windows/resources"
+
+. "$PSScriptRoot\windows_package_arch.ps1"
 
 $BASE_DIR = Get-Location
 
@@ -45,6 +46,9 @@ function Get-TomlVersion {
 
 function Main {
     $espansod_path = Join-Path $BASE_DIR "target\windows\resources\espansod.exe"
+    $packageArch = Get-PeMachineArch $espansod_path
+    $archName = $packageArch.Name
+    Write-Output "Building installer for $archName"
 
     $script_resources_path = Join-Path $BASE_DIR "scripts/resources/windows"
     $template_path = Join-Path $script_resources_path "setupscript.iss"
@@ -70,15 +74,18 @@ function Main {
         $include_paths += "Source: `"$winpath_dll`"; DestDir: `"{app}`"; Flags: ignoreversion`r`n"
     }
 
-    $template = $template -replace '{{{app_version}}}', $version
-    $template = $template -replace '{{{app_url}}}', $homepage
-    $template = $template -replace '{{{app_license}}}', $license
-    $template = $template -replace '{{{app_icon}}}', $icon
-    $template = $template -replace '{{{cli_helper}}}', $cli_helper
-    $template = $template -replace '{{{output_dir}}}', $output_dir
-    $template = $template -replace '{{{output_name}}}', "$INSTALLER_NAME-$ARCH"
-    $template = $template -replace '{{{executable_path}}}', $espansod_path
-    $template = $template -replace '{{{dll_include}}}', $include_paths
+    # Use String.Replace: placeholders contain `{`, and PowerShell -replace is regex.
+    $template = $template.Replace('{{{app_version}}}', $version)
+    $template = $template.Replace('{{{app_url}}}', $homepage)
+    $template = $template.Replace('{{{app_license}}}', $license)
+    $template = $template.Replace('{{{app_icon}}}', $icon)
+    $template = $template.Replace('{{{cli_helper}}}', $cli_helper)
+    $template = $template.Replace('{{{output_dir}}}', $output_dir)
+    $template = $template.Replace('{{{output_name}}}', "$INSTALLER_NAME-$archName")
+    $template = $template.Replace('{{{architectures_allowed}}}', $packageArch.InnoAllowed)
+    $template = $template.Replace('{{{architectures_install_64}}}', $packageArch.InnoInstall64)
+    $template = $template.Replace('{{{executable_path}}}', $espansod_path)
+    $template = $template.Replace('{{{dll_include}}}', $include_paths)
 
     $iss_setup = Join-Path $RESOURCE_DIR "setupscript.iss"
     $template | Out-File $iss_setup -Encoding UTF8

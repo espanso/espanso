@@ -31,6 +31,8 @@ Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
 ChangesEnvironment=yes
+ArchitecturesAllowed={{{architectures_allowed}}}
+ArchitecturesInstallIn64BitMode={{{architectures_install_64}}}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

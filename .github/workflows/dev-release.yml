@@ -74,6 +74,62 @@ jobs:
             target/windows/Espanso-Win-Installer-x86_64.exe
             target/windows/Espanso-Win-Portable-x86_64.zip
 
+  windows-arm:
+    runs-on: windows-11-arm
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/cache@main
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+      - uses: actions/checkout@main
+      - name: Test
+        run: |
+          cargo test \
+            --release \
+            --workspace \
+            --exclude espanso-modulo \
+            --exclude espanso-ipc \
+            --no-default-features \
+            --features native-tls
+      - name: Build
+        run: |
+          cargo build \
+            -p espanso \
+            --release \
+            --no-default-features \
+            --features modulo,native-tls
+      - name: Build resources
+        shell: pwsh
+        run: |
+            $env:EXEC_PATH = "target\release\espanso.exe"
+            scripts\build_windows_resources.ps1
+      - name: Download and install Inno Setup
+        run: choco install innosetup --no-progress
+      - name: Build installer
+        shell: pwsh
+        run: |
+            Install-Module -Name 'PSTOML' -Force
+            scripts\build_windows_installer.ps1
+      - name: Build portable mode archive
+        shell: pwsh
+        run: |
+            scripts\build_windows_portable.ps1
+      - uses: actions/upload-artifact@main
+        name: "Upload artifacts"
+        with:
+          name: Windows ARM64 Artifacts
+          path: |
+            target/windows/Espanso-Win-Installer-aarch64.exe
+            target/windows/Espanso-Win-Portable-aarch64.zip
+
   linux-x11:
     runs-on: ubuntu-latest
 
