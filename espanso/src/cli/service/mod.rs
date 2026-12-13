@@ -35,7 +35,7 @@ mod macos;
 use crate::path::Paths;
 use clap::ArgMatches;
 #[cfg(target_os = "macos")]
-use macos::*;
+use macos::{is_registered, register, start_service, unregister};
 
 #[cfg(not(target_os = "windows"))]
 mod unix;
