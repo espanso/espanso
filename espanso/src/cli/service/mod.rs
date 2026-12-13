@@ -40,7 +40,7 @@ use macos::*;
 #[cfg(not(target_os = "windows"))]
 mod unix;
 #[cfg(not(target_os = "windows"))]
-use unix::*;
+use unix::fork_daemon;
 
 #[cfg(target_os = "windows")]
 mod win;
