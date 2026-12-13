@@ -14,7 +14,10 @@ regex.workspace = true
 [build-dependencies]
 cc.workspace = true
 regex.workspace = true
-zip = { version = "0.5.12", default-features = false, features = ["deflate", "bzip2"] }
+zip = { version = "9.9.0", default-features = false, features = [
+    "deflate",
+    "bzip2",
+] }
 winres = "0.1.11"
 glob.workspace = true
 
