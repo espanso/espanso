@@ -58,7 +58,7 @@ impl YAMLMatchGroup {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Default, Serialize, Deserialize, Clone)]
 pub struct YAMLMatch {
     #[serde(default)]
     pub label: Option<String>,
@@ -119,6 +119,20 @@ pub struct YAMLMatch {
 
     #[serde(default)]
     pub search_terms: Option<Vec<String>>,
+}
+
+impl YAMLMatch {
+    /// Return all trigger strings defined on this match, respecting `trigger` over `triggers`
+    /// precedence (matching Espanso's loader semantics).
+    pub fn all_triggers(&self) -> Vec<&str> {
+        if let Some(trigger) = &self.trigger {
+            vec![trigger.as_str()]
+        } else if let Some(triggers) = &self.triggers {
+            triggers.iter().map(String::as_str).collect()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -190,5 +204,24 @@ mod tests {
         let m = group.matches.unwrap().remove(0);
         assert_eq!(m.triggers, Some(vec![":-)".to_string()]));
         assert_eq!(m.replace.as_deref(), Some("if [ :>x ]; then echo hi; fi\n"));
+    }
+
+    #[test]
+    fn yaml_match_default_and_all_triggers_precedence() {
+        let empty = YAMLMatch::default();
+        assert_eq!(empty.all_triggers(), Vec::<&str>::new());
+
+        let single = YAMLMatch {
+            trigger: Some(":one".to_string()),
+            triggers: Some(vec![":ignored".to_string()]),
+            ..Default::default()
+        };
+        assert_eq!(single.all_triggers(), vec![":one"]);
+
+        let multi = YAMLMatch {
+            triggers: Some(vec![":a".to_string(), ":b".to_string()]),
+            ..Default::default()
+        };
+        assert_eq!(multi.all_triggers(), vec![":a", ":b"]);
     }
 }

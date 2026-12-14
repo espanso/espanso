@@ -17,14 +17,72 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use anyhow::{bail, Result};
 use std::process::Command;
 
+pub(crate) fn validate_git_input(value: &str, field_name: &str) -> Result<()> {
+    if value.is_empty() {
+        bail!("{} cannot be empty", field_name);
+    }
+    if value.starts_with('-') {
+        bail!("{} cannot start with '-'", field_name);
+    }
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        bail!(
+            "{} cannot contain whitespace or control characters",
+            field_name
+        );
+    }
+    Ok(())
+}
+
+fn build_ls_remote_args(url: &str) -> Result<[&str; 3]> {
+    validate_git_input(url, "git repository URL")?;
+    Ok(["ls-remote", "--", url])
+}
+
 pub fn is_private_repo(url: &str) -> bool {
-    if let Ok(output) = Command::new("git").arg("ls-remote").arg(url).output() {
+    let Ok(args) = build_ls_remote_args(url) else {
+        return false;
+    };
+
+    if let Ok(output) = Command::new("git").args(args).output() {
         if output.status.success() {
             return true;
         }
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ls_remote_args_include_double_dash_separator() {
+        let args = build_ls_remote_args("https://github.com/espanso/espanso.git").unwrap();
+        assert_eq!(
+            args,
+            ["ls-remote", "--", "https://github.com/espanso/espanso.git"]
+        );
+    }
+
+    #[test]
+    fn ls_remote_rejects_option_injection_and_invalid_urls() {
+        for bad in [
+            "",
+            "-u",
+            "--upload-pack=evil",
+            "https://example.com/repo with space",
+            "https://example.com/repo\nline",
+            "https://example.com/repo\0null",
+        ] {
+            assert!(
+                build_ls_remote_args(bad).is_err(),
+                "expected '{bad:?}' to be rejected"
+            );
+            assert!(!is_private_repo(bad));
+        }
+    }
 }

@@ -18,7 +18,10 @@
  */
 
 use super::PackageProvider;
-use crate::{package::DefaultPackage, resolver::resolve_package, Package, PackageSpecifier};
+use crate::{
+    package::DefaultPackage, resolver::resolve_package, util::git::validate_git_input, Package,
+    PackageSpecifier,
+};
 use anyhow::{anyhow, bail, Context, Result};
 use std::{path::Path, process::Command};
 
@@ -39,21 +42,34 @@ impl GitPackageProvider {
         false
     }
 
-    fn clone_repo(dest_dir: &Path, repo_url: &str, repo_branch: Option<&str>) -> Result<()> {
+    fn build_clone_args<'a>(
+        dest_dir: &'a str,
+        repo_url: &'a str,
+        repo_branch: Option<&'a str>,
+    ) -> Result<Vec<&'a str>> {
+        validate_git_input(repo_url, "git repository URL")?;
+
         let mut args = vec!["clone"];
 
         if let Some(branch) = repo_branch {
+            validate_git_input(branch, "git branch")?;
             args.push("-b");
             args.push(branch);
         }
 
+        args.push("--");
         args.push(repo_url);
+        args.push(dest_dir);
 
-        let dest_dir_str = dest_dir.to_string_lossy().to_string();
-        args.push(&dest_dir_str);
+        Ok(args)
+    }
+
+    fn clone_repo(dest_dir: &Path, repo_url: &str, repo_branch: Option<&str>) -> Result<()> {
+        let dest_dir_str = dest_dir.to_string_lossy();
+        let args = Self::build_clone_args(dest_dir_str.as_ref(), repo_url, repo_branch)?;
 
         let output = Command::new("git")
-            .args(&args)
+            .args(args)
             .output()
             .context("git command reported error")?;
 
@@ -95,5 +111,89 @@ impl PackageProvider for GitPackageProvider {
         );
 
         Ok(Box::new(package))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clone_args_place_double_dash_before_repo_url() {
+        let args = GitPackageProvider::build_clone_args(
+            "/tmp/dest",
+            "https://github.com/espanso/dummy.git",
+            Some("main"),
+        )
+        .unwrap();
+        assert_eq!(
+            args,
+            vec![
+                "clone",
+                "-b",
+                "main",
+                "--",
+                "https://github.com/espanso/dummy.git",
+                "/tmp/dest",
+            ]
+        );
+
+        let no_branch = GitPackageProvider::build_clone_args(
+            "/tmp/dest",
+            "https://github.com/espanso/dummy.git",
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            no_branch,
+            vec![
+                "clone",
+                "--",
+                "https://github.com/espanso/dummy.git",
+                "/tmp/dest",
+            ]
+        );
+    }
+
+    #[test]
+    fn clone_rejects_option_injection_in_url_and_branch() {
+        for bad_url in [
+            "",
+            "-u",
+            "--upload-pack=evil",
+            "https://example.com/a b",
+            "https://example.com/a\tb",
+            "https://example.com/a\x00b",
+        ] {
+            assert!(
+                GitPackageProvider::build_clone_args("/tmp/dest", bad_url, None).is_err(),
+                "expected url '{bad_url:?}' to be rejected"
+            );
+            assert!(
+                GitPackageProvider::clone_repo(Path::new("/tmp/dest"), bad_url, None).is_err(),
+                "expected clone_repo url '{bad_url:?}' to be rejected"
+            );
+        }
+
+        for bad_branch in ["", "-f", "--orphan", "main branch", "main\n", "main\x1b"] {
+            assert!(
+                GitPackageProvider::build_clone_args(
+                    "/tmp/dest",
+                    "https://github.com/espanso/dummy.git",
+                    Some(bad_branch),
+                )
+                .is_err(),
+                "expected branch '{bad_branch:?}' to be rejected"
+            );
+            assert!(
+                GitPackageProvider::clone_repo(
+                    Path::new("/tmp/dest"),
+                    "https://github.com/espanso/dummy.git",
+                    Some(bad_branch),
+                )
+                .is_err(),
+                "expected clone_repo branch '{bad_branch:?}' to be rejected"
+            );
+        }
     }
 }

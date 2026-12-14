@@ -45,7 +45,9 @@ impl Archiver for DefaultArchiver {
         specifier: &PackageSpecifier,
         save_options: &SaveOptions,
     ) -> Result<ArchivedPackage> {
-        let target_dir = self.package_dir.join(package.name());
+        let name = package.name();
+        crate::validate_package_name(name).map_err(anyhow::Error::msg)?;
+        let target_dir = self.package_dir.join(name);
 
         if target_dir.is_dir() && !save_options.overwrite_existing {
             bail!("package {} is already installed", package.name());
@@ -96,6 +98,7 @@ impl Archiver for DefaultArchiver {
     }
 
     fn get(&self, name: &str) -> Result<StoredPackage> {
+        crate::validate_package_name(name).map_err(anyhow::Error::msg)?;
         let target_dir = self.package_dir.join(name);
 
         if !target_dir.is_dir() {
@@ -139,6 +142,7 @@ impl Archiver for DefaultArchiver {
     }
 
     fn delete(&self, name: &str) -> Result<()> {
+        crate::validate_package_name(name).map_err(anyhow::Error::msg)?;
         let target_dir = self.package_dir.join(name);
 
         if !target_dir.is_dir() {
@@ -344,6 +348,65 @@ matches:
                 == StoredPackage::Legacy(LegacyPackage {
                     name: "z_legacypackage1".to_string()
                 })));
+        });
+    }
+
+    #[test]
+    fn test_archiver_blocks_traversal_and_reserved_names() {
+        run_with_temp_dir(|base| {
+            let packages_dir = base.join("packages");
+            let sibling_victim = base.join("victim");
+            create_dir_all(&packages_dir).unwrap();
+            create_dir_all(&sibling_victim).unwrap();
+            write(sibling_victim.join("keep.txt"), "important").unwrap();
+
+            let archiver = DefaultArchiver::new(&packages_dir);
+
+            for bad_name in ["../victim", "..", "a/b", "CON", ".hidden", ""] {
+                assert!(
+                    archiver.get(bad_name).is_err(),
+                    "get('{bad_name}') should fail"
+                );
+                assert!(
+                    archiver.delete(bad_name).is_err(),
+                    "delete('{bad_name}') should fail"
+                );
+            }
+
+            // Ensure sibling directory was never touched by delete("../victim")
+            assert!(sibling_victim.join("keep.txt").is_file());
+
+            // Also test save() rejects invalid package names before touching package_dir
+            let src_dir = base.join("src_pkg");
+            create_dir_all(&src_dir).unwrap();
+            write(
+                src_dir.join("_manifest.yml"),
+                r#"
+name: "../victim"
+title: "Evil"
+description: "Traversal test"
+version: "0.1.0"
+author: "tester"
+"#,
+            )
+            .unwrap();
+            let bad_pkg = DefaultPackage::new(
+                Manifest::parse(&src_dir.join("_manifest.yml")).unwrap(),
+                TempDir::new("bad-pkg").unwrap(),
+                src_dir,
+            );
+            let save_res = archiver.save(
+                &bad_pkg,
+                &PackageSpecifier {
+                    name: "../victim".to_string(),
+                    ..Default::default()
+                },
+                &SaveOptions {
+                    overwrite_existing: true,
+                },
+            );
+            assert!(save_res.is_err());
+            assert!(sibling_victim.join("keep.txt").is_file());
         });
     }
 }

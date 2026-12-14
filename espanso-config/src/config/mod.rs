@@ -24,7 +24,7 @@ use std::{collections::HashSet, path::Path};
 use thiserror::Error;
 
 pub(crate) mod default;
-mod parse;
+pub(crate) mod parse;
 mod path;
 mod resolve;
 pub(crate) mod store;

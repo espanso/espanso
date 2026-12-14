@@ -25,9 +25,10 @@ use thiserror::Error;
 
 pub mod config;
 mod counter;
+pub mod edit;
 pub mod error;
 pub mod matches;
-mod util;
+pub mod util;
 
 type LoadableConfig = (
     Box<dyn ConfigStore>,

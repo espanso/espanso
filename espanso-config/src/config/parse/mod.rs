@@ -21,7 +21,7 @@ use anyhow::Result;
 use std::{collections::BTreeMap, convert::TryInto, path::Path};
 use thiserror::Error;
 
-mod yaml;
+pub(crate) mod yaml;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ParsedConfig {

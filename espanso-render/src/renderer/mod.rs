@@ -17,7 +17,10 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+};
 
 use crate::{
     CasingStyle, Context, Extension, ExtensionOutput, ExtensionResult, RenderOptions, RenderResult,
@@ -36,6 +39,7 @@ mod util;
 pub static VAR_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{\s*((?P<name>\w+)(\.(?P<subname>(\w+)))?)\s*\}\}").unwrap());
 static WORD_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\w+)").unwrap());
+const MAX_MATCH_RECURSION_DEPTH: usize = 32;
 
 pub struct DefaultRenderer<'a> {
     extensions: HashMap<String, &'a dyn Extension>,
@@ -49,15 +53,22 @@ impl<'a> DefaultRenderer<'a> {
             .collect();
         Self { extensions }
     }
-}
 
-impl Renderer for DefaultRenderer<'_> {
-    fn render(
+    fn render_internal(
         &self,
         template: &Template,
         context: &Context,
         options: &RenderOptions,
+        depth: usize,
+        active_triggers: &mut HashSet<String>,
     ) -> RenderResult {
+        if depth >= MAX_MATCH_RECURSION_DEPTH {
+            error!("maximum match recursion depth ({MAX_MATCH_RECURSION_DEPTH}) exceeded");
+            return RenderResult::Error(
+                RendererError::MaxRecursionDepth(MAX_MATCH_RECURSION_DEPTH).into(),
+            );
+        }
+
         let body = if VAR_REGEX.is_match(&template.body) {
             // Convert "global" variable type aliases when needed
             let local_variables: Vec<&Variable> =
@@ -98,11 +109,36 @@ impl Renderer for DefaultRenderer<'_> {
             for variable in variables {
                 if variable.var_type == "match" {
                     // Recursive call
-                    // Call render recursively
+                    // Call render recursively with cycle and depth guards
                     if let Some(sub_template) =
                         get_matching_template(variable, context.templates.as_slice())
                     {
-                        match self.render(sub_template, context, options) {
+                        let Some(Value::String(trigger)) = variable.params.get("trigger") else {
+                            error!("unable to find sub-match: {}", variable.name);
+                            return RenderResult::Error(RendererError::MissingSubMatch.into());
+                        };
+
+                        if !active_triggers.insert(trigger.clone()) {
+                            error!("circular match dependency on trigger '{trigger}'");
+                            return RenderResult::Error(
+                                RendererError::CircularDependency(
+                                    variable.name.clone(),
+                                    trigger.clone(),
+                                )
+                                .into(),
+                            );
+                        }
+
+                        let sub_result = self.render_internal(
+                            sub_template,
+                            context,
+                            options,
+                            depth + 1,
+                            active_triggers,
+                        );
+                        active_triggers.remove(trigger);
+
+                        match sub_result {
                             RenderResult::Success(output) => {
                                 scope.insert(&variable.name, ExtensionOutput::Single(output));
                             }
@@ -181,31 +217,41 @@ impl Renderer for DefaultRenderer<'_> {
         let body_with_casing = match options.casing_style {
             CasingStyle::None => body,
             CasingStyle::Uppercase => body.to_uppercase(),
-            CasingStyle::Capitalize => {
-                // Capitalize the first letter
-                let mut v: Vec<char> = body.chars().collect();
-                v[0] = v[0].to_uppercase().next().unwrap();
-                v.into_iter().collect()
-            }
-            CasingStyle::CapitalizeWords => {
-                // Capitalize the first letter of each word
-                WORD_REGEX
-                    .replace_all(&body, |caps: &Captures| {
-                        if let Some(word_match) = caps.get(0) {
-                            let mut v: Vec<char> = word_match.as_str().chars().collect();
-                            v[0] = v[0].to_uppercase().next().unwrap();
-                            let capitalized_word: String = v.into_iter().collect();
-                            capitalized_word
-                        } else {
-                            String::new()
-                        }
+            CasingStyle::Capitalize => capitalize_first(&body),
+            CasingStyle::CapitalizeWords => WORD_REGEX
+                .replace_all(&body, |caps: &Captures| {
+                    caps.get(0).map_or_else(String::new, |word_match| {
+                        capitalize_first(word_match.as_str())
                     })
-                    .to_string()
-            }
+                })
+                .into_owned(),
         };
 
         RenderResult::Success(body_with_casing)
     }
+}
+
+impl Renderer for DefaultRenderer<'_> {
+    fn render(
+        &self,
+        template: &Template,
+        context: &Context,
+        options: &RenderOptions,
+    ) -> RenderResult {
+        let mut active_triggers: HashSet<String> = template.ids.iter().cloned().collect();
+        self.render_internal(template, context, options, 0, &mut active_triggers)
+    }
+}
+
+fn capitalize_first(s: &str) -> String {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let mut result = String::with_capacity(s.len());
+    result.extend(first.to_uppercase());
+    result.push_str(chars.as_str());
+    result
 }
 
 fn get_matching_template<'a>(
@@ -252,6 +298,9 @@ pub enum RendererError {
 
     #[error("circular dependency: `{0}` -> `{1}`")]
     CircularDependency(String, String),
+
+    #[error("maximum match recursion depth ({0}) exceeded")]
+    MaxRecursionDepth(usize),
 }
 
 #[cfg(test)]
@@ -946,5 +995,161 @@ mod tests {
         let template = template("hello \\{\\{var\\}\\}", &[("var", "world")]);
         let res = renderer.render(&template, &Context::default(), &RenderOptions::default());
         assert!(matches!(res, RenderResult::Success(str) if str == "hello {{var}}"));
+    }
+
+    #[test]
+    fn empty_body_with_capitalize_and_capitalize_words_does_not_panic() {
+        let renderer = get_renderer();
+        for style in [CasingStyle::Capitalize, CasingStyle::CapitalizeWords] {
+            let res = renderer.render(
+                &template_for_str(""),
+                &Context::default(),
+                &RenderOptions {
+                    casing_style: style,
+                },
+            );
+            assert!(matches!(res, RenderResult::Success(str) if str.is_empty()));
+        }
+
+        let punct = renderer.render(
+            &template_for_str("!@# ... ---"),
+            &Context::default(),
+            &RenderOptions {
+                casing_style: CasingStyle::CapitalizeWords,
+            },
+        );
+        assert!(matches!(punct, RenderResult::Success(str) if str == "!@# ... ---"));
+
+        let multi_char_upper = renderer.render(
+            &template_for_str("ßabc"),
+            &Context::default(),
+            &RenderOptions {
+                casing_style: CasingStyle::Capitalize,
+            },
+        );
+        assert!(matches!(multi_char_upper, RenderResult::Success(str) if str == "SSabc"));
+    }
+
+    fn match_var(name: &str, trigger: &str) -> Variable {
+        Variable {
+            name: name.to_string(),
+            var_type: "match".to_string(),
+            params: vec![("trigger".to_string(), Value::String(trigger.to_string()))]
+                .into_iter()
+                .collect::<Params>(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn self_cyclic_match_returns_error() {
+        let renderer = get_renderer();
+        let template_a = Template {
+            ids: vec!["a".to_string()],
+            body: "loop {{sub}}".to_string(),
+            vars: vec![match_var("sub", "a")],
+        };
+        let res = renderer.render(
+            &template_a,
+            &Context {
+                templates: vec![&template_a],
+                ..Default::default()
+            },
+            &RenderOptions::default(),
+        );
+        assert!(matches!(res, RenderResult::Error(_)));
+    }
+
+    #[test]
+    fn mutually_cyclic_match_returns_error() {
+        let renderer = get_renderer();
+        let template_a = Template {
+            ids: vec!["a".to_string()],
+            body: "A:{{b}}".to_string(),
+            vars: vec![match_var("b", "b")],
+        };
+        let template_b = Template {
+            ids: vec!["b".to_string()],
+            body: "B:{{a}}".to_string(),
+            vars: vec![match_var("a", "a")],
+        };
+        let res = renderer.render(
+            &template_a,
+            &Context {
+                templates: vec![&template_a, &template_b],
+                ..Default::default()
+            },
+            &RenderOptions::default(),
+        );
+        assert!(matches!(res, RenderResult::Error(_)));
+    }
+
+    #[test]
+    fn diamond_dag_match_succeeds() {
+        let renderer = get_renderer();
+        let template_d = Template {
+            ids: vec!["d".to_string()],
+            body: "D".to_string(),
+            ..Default::default()
+        };
+        let template_b = Template {
+            ids: vec!["b".to_string()],
+            body: "B({{d}})".to_string(),
+            vars: vec![match_var("d", "d")],
+        };
+        let template_c = Template {
+            ids: vec!["c".to_string()],
+            body: "C({{d}})".to_string(),
+            vars: vec![match_var("d", "d")],
+        };
+        let template_a = Template {
+            ids: vec!["a".to_string()],
+            body: "{{b}}+{{c}}".to_string(),
+            vars: vec![match_var("b", "b"), match_var("c", "c")],
+        };
+        let res = renderer.render(
+            &template_a,
+            &Context {
+                templates: vec![&template_a, &template_b, &template_c, &template_d],
+                ..Default::default()
+            },
+            &RenderOptions::default(),
+        );
+        assert!(matches!(res, RenderResult::Success(str) if str == "B(D)+C(D)"));
+    }
+
+    #[test]
+    fn match_recursion_depth_limit_returns_error() {
+        let renderer = get_renderer();
+        let mut chain = Vec::new();
+        for i in 0..=MAX_MATCH_RECURSION_DEPTH {
+            let id = format!("t{i}");
+            let next_id = format!("t{}", i + 1);
+            let vars = if i < MAX_MATCH_RECURSION_DEPTH {
+                vec![match_var("next", &next_id)]
+            } else {
+                Vec::new()
+            };
+            let body = if i < MAX_MATCH_RECURSION_DEPTH {
+                "{{next}}".to_string()
+            } else {
+                "end".to_string()
+            };
+            chain.push(Template {
+                ids: vec![id],
+                body,
+                vars,
+            });
+        }
+        let template_refs: Vec<&Template> = chain.iter().collect();
+        let res = renderer.render(
+            &chain[0],
+            &Context {
+                templates: template_refs,
+                ..Default::default()
+            },
+            &RenderOptions::default(),
+        );
+        assert!(matches!(res, RenderResult::Error(_)));
     }
 }

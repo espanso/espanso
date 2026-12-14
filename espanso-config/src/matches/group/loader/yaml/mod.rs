@@ -122,7 +122,7 @@ impl Importer for YAMLImporter {
     }
 }
 
-pub fn try_convert_into_match(
+pub(crate) fn try_convert_into_match(
     yaml_match: YAMLMatch,
     use_compatibility_mode: bool, // TODO: unused variable. Remove from the codebase
 ) -> Result<(Match, Vec<Warning>)> {
@@ -323,7 +323,7 @@ pub fn try_convert_into_match(
     ))
 }
 
-pub fn try_convert_into_variable(
+pub(crate) fn try_convert_into_variable(
     yaml_var: YAMLVariable,
     use_compatibility_mode: bool,
 ) -> Result<(Variable, Vec<Warning>)> {

@@ -33,7 +33,7 @@ pub fn download_and_extract_zip_verify_sha256(
 ) -> Result<()> {
     let data = download(url).context("error downloading archive")?;
     if let Some(sha256) = sha256 {
-        info_println!("validating sha256 signature...");
+        log::info!("validating sha256 signature...");
         if !verify_sha256(&data, sha256) {
             bail!("signature mismatch");
         }
