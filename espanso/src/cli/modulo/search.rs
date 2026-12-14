@@ -19,7 +19,7 @@
 
 use crate::icon::IconPaths;
 use clap::ArgMatches;
-use espanso_modulo::search::*;
+use espanso_modulo::search::{algorithm, config, generator, show};
 use std::collections::HashMap;
 
 pub fn search_main(matches: &ArgMatches, icon_paths: &IconPaths) -> i32 {

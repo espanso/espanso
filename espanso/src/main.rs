@@ -649,13 +649,13 @@ SubCommand::with_name("install")
         let exit_code = (handler.entry)(cli_args);
 
         std::process::exit(exit_code);
-    } else {
-        // No handler at this point means subcommand was not provided. Could also use clap's
-        // `arg_required_else_help`, but that makes it more difficult to handle launching from app
-        // bundle on macos, which will not have a subcommand specified.
-        clap_instance.print_help().expect("unable to print help");
-        std::process::exit(1);
     }
+
+    // No handler at this point means subcommand was not provided. Could also use clap's
+    // `arg_required_else_help`, but that makes it more difficult to handle launching from app
+    // bundle on macos, which will not have a subcommand specified.
+    clap_instance.print_help().expect("unable to print help");
+    std::process::exit(1);
 }
 
 fn get_path_override(matches: &ArgMatches, argument: &str, env_var: &str) -> Option<PathBuf> {

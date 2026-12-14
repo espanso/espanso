@@ -49,7 +49,7 @@ fn stats_main(args: CliModuleArgs) -> i32 {
                 return 0;
             }
             Err(e) => {
-                eprintln!("Error clearing DB: {}", e);
+                eprintln!("Error clearing DB: {e}");
                 return 1;
             }
         }
@@ -65,18 +65,18 @@ fn stats_main(args: CliModuleArgs) -> i32 {
         }
         match prune_db_in(&paths.config, days) {
             Ok(()) => {
-                println!("Pruned records older than {} days.", days);
+                println!("Pruned records older than {days} days.");
                 return 0;
             }
             Err(e) => {
-                eprintln!("Error pruning DB: {}", e);
+                eprintln!("Error pruning DB: {e}");
                 return 1;
             }
         }
     }
 
     if let Err(err) = stats_main_impl(&cli_args, &paths.config) {
-        eprintln!("Error: {}", err);
+        eprintln!("Error: {err}");
         return 1;
     }
     0
@@ -110,19 +110,19 @@ fn display_stats(conn: &Connection, period: &str, count: usize, grep: Option<&st
     let time_filter = time_filter(period);
     let (total, unique) = query_totals(conn, time_filter, grep)?;
 
-    println!("\nMost used triggers ({}):", period);
+    println!("\nMost used triggers ({period}):");
     println!("┌─────────────────────┬───────┐");
     println!("│ Trigger             │ Count │");
     println!("├─────────────────────┼───────┤");
 
     for (trigger, cnt) in query_top(conn, time_filter, grep, count)? {
         let display_trigger: String = trigger.chars().take(19).collect();
-        println!("│ {:<19} │ {:>5} │", display_trigger, cnt);
+        println!("│ {display_trigger:<19} │ {cnt:>5} │");
     }
 
     println!("└─────────────────────┴───────┘");
-    println!("\nTotal: {} expansions", total);
-    println!("Unique: {} triggers", unique);
+    println!("\nTotal: {total} expansions");
+    println!("Unique: {unique} triggers");
     Ok(())
 }
 
@@ -163,9 +163,7 @@ fn time_filter(period: &str) -> &'static str {
 fn query_totals(conn: &Connection, time_filter: &str, grep: Option<&str>) -> Result<(i64, i64)> {
     // Total expansions, respecting grep if present
     let mut total_sql = format!(
-        "SELECT COUNT(*) FROM expansions e JOIN triggers t ON e.trigger_id = t.id WHERE 1=1 {}",
-        time_filter
-    );
+        "SELECT COUNT(*) FROM expansions e JOIN triggers t ON e.trigger_id = t.id WHERE 1=1 {time_filter}");
     let mut params_vec: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
     if let Some(pattern) = grep {
         total_sql.push_str(" AND t.name LIKE ?");
@@ -179,8 +177,7 @@ fn query_totals(conn: &Connection, time_filter: &str, grep: Option<&str>) -> Res
 
     // Unique triggers
     let mut unique_sql = format!(
-        "SELECT COUNT(*) FROM (SELECT DISTINCT t.id FROM expansions e JOIN triggers t ON e.trigger_id = t.id WHERE 1=1 {}",
-        time_filter
+        "SELECT COUNT(*) FROM (SELECT DISTINCT t.id FROM expansions e JOIN triggers t ON e.trigger_id = t.id WHERE 1=1 {time_filter}",
     );
     let mut unique_params: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
     if let Some(pattern) = grep {
@@ -204,8 +201,7 @@ fn query_top(
     count: usize,
 ) -> Result<Vec<(String, i64)>> {
     let mut list_sql = format!(
-        "SELECT t.name as trigger, COUNT(*) as count FROM expansions e JOIN triggers t ON e.trigger_id = t.id WHERE 1=1 {}",
-        time_filter
+        "SELECT t.name as trigger, COUNT(*) as count FROM expansions e JOIN triggers t ON e.trigger_id = t.id WHERE 1=1 {time_filter}"
     );
     let mut params_any: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
     if let Some(pattern) = grep {
@@ -278,16 +274,13 @@ pub fn init_stats_db_in(base_dir: &Path) -> Result<()> {
         .spawn(move || {
             if let Ok(conn) = Connection::open(&db_path_clone) {
                 let _ = conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;");
-                let (mut upsert_trigger, mut select_trigger, mut insert_expansion) = match (
+                let (Ok(mut upsert_trigger), Ok(mut select_trigger), Ok(mut insert_expansion)) = (
                     conn.prepare("INSERT OR IGNORE INTO triggers(name) VALUES (?1)"),
                     conn.prepare("SELECT id FROM triggers WHERE name = ?1"),
                     conn.prepare("INSERT INTO expansions(trigger_id) VALUES (?1)"),
-                ) {
-                    (Ok(u), Ok(s), Ok(i)) => (u, s, i),
-                    _ => {
-                        error!("stats: failed to prepare statements; writer not active");
-                        return;
-                    }
+                ) else {
+                    error!("stats: failed to prepare statements; writer not active");
+                    return;
                 };
 
                 for rec in receiver {
@@ -341,10 +334,7 @@ fn prune_db_in(base_dir: &Path, days: i64) -> Result<()> {
     }
     let conn = Connection::open(db_path)?;
     // Interpolate the window directly into the SQL statement, as SQLite does not accept bound parameters for modifiers
-    let sql = format!(
-        "DELETE FROM expansions WHERE timestamp < datetime('now', '-{} days')",
-        days
-    );
+    let sql = format!("DELETE FROM expansions WHERE timestamp < datetime('now', '-{days} days')");
     conn.execute(&sql, [])?;
     Ok(())
 }

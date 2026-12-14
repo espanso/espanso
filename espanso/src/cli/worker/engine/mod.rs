@@ -307,7 +307,7 @@ pub fn initialize_and_spawn(
             let exit_mode = engine.run();
             if let Some(mut handle) = welcome_handle {
                 handle.wait().expect("welcome screen died");
-            };
+            }
 
             info!("engine eventloop has terminated, propagating exit event...");
             ui_remote.exit();
