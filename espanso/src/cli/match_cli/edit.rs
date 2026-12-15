@@ -80,8 +80,7 @@ pub fn add_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
         label: cli_args.value_of("label").map(ToString::to_string),
         triggers: cli_args
             .values_of("trigger")
-            .map(|v| v.map(ToString::to_string).collect())
-            .unwrap_or_default(),
+            .map_or_default(|v| v.map(ToString::to_string).collect()),
         regex: cli_args.value_of("regex").map(ToString::to_string),
         replace: cli_args
             .value_of("replace")
