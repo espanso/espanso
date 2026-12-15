@@ -16,6 +16,7 @@ on:
       - ".gitignore"
       - "CONTRIBUTING.md"
       - "LICENSE"
+      - "AGENTS.md"
       - "README.md"
       - "SECURITY.md"
       - "tarpaulin.toml"
