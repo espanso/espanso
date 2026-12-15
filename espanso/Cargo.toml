@@ -124,3 +124,6 @@ assets = [
     { source = "src/res/linux/espanso.desktop", dest = "/usr/share/applications/espanso.desktop", mode = "644" },
     { source = "src/res/linux/espanso.png", dest = "/usr/share/pixmaps/espanso.png", mode = "644" },
 ]
+
+[lints]
+workspace = true

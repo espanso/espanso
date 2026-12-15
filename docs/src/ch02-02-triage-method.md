@@ -34,7 +34,7 @@ The statement above is valid under our [supported platforms](./ch02-01-platform-
 ## So... what's medium or low priority then?
 
 It's a difficult line to trace, but we have to draw it somewhere. Medium priority
-is distinguised when it doesn't have `high` or `low` priority tags, so it's the
+is distinguished when it doesn't have `high` or `low` priority tags, so it's the
 default for the issues.
 
 `low priority` is acceptable for cases where:
@@ -45,9 +45,9 @@ has very low impact on our users
 very difficult to reproduce, or short of staff)
 - stuff we think is not important for the current state of the app
 
-This doesn't mean the work is stopped on those areas, it's just stalled becase we
+This doesn't mean the work is stopped on those areas, it's just stalled because we
 have loads of more important things to do. Note that many issues qualify to be
 low-priority, but we want to solve them sooner than others.
 
-Additionaly, we want to have a consistent value delivery, so we aim to have
+Additionally, we want to have a consistent value delivery, so we aim to have
 around the same amount of high priority issues any time of the year.

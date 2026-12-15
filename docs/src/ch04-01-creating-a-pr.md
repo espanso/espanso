@@ -34,6 +34,10 @@ Thus, please try to **separate out unrelated changes**!
 **Don't** mix unrelated refactors with a potentially contested change.
 Stylistic fixes and housekeeping can be bundled up into singular PRs.
 
+Keep PRs small: around 300–400 changed lines is fine, and 500 is the hard
+limit. If you use AI tools, also read
+[AI-assisted contributions](./ch04-04-ai-assisted-contributions.md).
+
 ### Going to the practice
 
 We would like the Rust code:

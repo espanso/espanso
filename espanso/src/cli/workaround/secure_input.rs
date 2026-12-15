@@ -51,9 +51,7 @@ pub fn run_secure_input_workaround() -> Result<()> {
 fn execute_secure_input_workaround() -> Result<()> {
     println!(
         "Secure input is enabled. Our guess is that it was activated by '{}',",
-        espanso_mac_utils::get_secure_input_application()
-            .map(|entry| entry.0)
-            .unwrap_or_default()
+        espanso_mac_utils::get_secure_input_application().map_or_default(|entry| entry.0)
     );
     println!("so restarting that application could solve the problem.");
     println!();

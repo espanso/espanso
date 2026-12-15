@@ -35,22 +35,22 @@ mod macos;
 use crate::path::Paths;
 use clap::ArgMatches;
 #[cfg(target_os = "macos")]
-use macos::*;
+use macos::{is_registered, register, start_service, unregister};
 
 #[cfg(not(target_os = "windows"))]
 mod unix;
 #[cfg(not(target_os = "windows"))]
-use unix::*;
+use unix::fork_daemon;
 
 #[cfg(target_os = "windows")]
 mod win;
 #[cfg(target_os = "windows")]
-use win::*;
+use win::{is_registered, register, start_service, unregister};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-use linux::*;
+use linux::{is_registered, register, start_service, unregister};
 
 mod stop;
 
@@ -117,17 +117,13 @@ fn start_main(paths: &Paths, _paths_overrides: &PathsOverrides, args: &ArgMatche
     drop(lock_file);
 
     if args.is_present("unmanaged") && !cfg!(target_os = "windows") {
-        // Unmanaged service
+        // Unmanaged service (never reached on Windows, see the condition above)
         #[cfg(unix)]
         {
             if let Err(err) = fork_daemon(_paths_overrides) {
                 error_eprintln!("unable to start service (unmanaged): {}", err);
                 return SERVICE_FAILURE;
             }
-        }
-        #[cfg(windows)]
-        {
-            unreachable!();
         }
     } else {
         // Managed service
