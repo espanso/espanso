@@ -3,13 +3,14 @@ name: Dev Release
 on:
   push:
     paths-ignore:
-      - '.devcontainer/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.vscode/**'
-      - 'docs/**'
-      - 'images/**'
-      - 'schema/**'
-      - 'README.md'
+      - ".devcontainer/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".vscode/**"
+      - "docs/**"
+      - "images/**"
+      - "schema/**"
+      - "AGENTS.md"
+      - "README.md"
     branches:
       - dev
 
@@ -53,19 +54,19 @@ jobs:
       - name: Build resources
         shell: pwsh
         run: |
-            $env:EXEC_PATH = "target\release\espanso.exe"
-            scripts\build_windows_resources.ps1
+          $env:EXEC_PATH = "target\release\espanso.exe"
+          scripts\build_windows_resources.ps1
       - name: Download and install Inno Setup (missing in Windows Server 2025)
         run: choco install innosetup --no-progress
       - name: Build installer
         shell: pwsh
         run: |
-            Install-Module -Name 'PSTOML' -Force
-            scripts\build_windows_installer.ps1
+          Install-Module -Name 'PSTOML' -Force
+          scripts\build_windows_installer.ps1
       - name: Build portable mode archive
         shell: pwsh
         run: |
-            scripts\build_windows_portable.ps1
+          scripts\build_windows_portable.ps1
       - uses: actions/upload-artifact@main
         name: "Upload artifacts"
         with:
@@ -109,19 +110,19 @@ jobs:
       - name: Build resources
         shell: pwsh
         run: |
-            $env:EXEC_PATH = "target\release\espanso.exe"
-            scripts\build_windows_resources.ps1
+          $env:EXEC_PATH = "target\release\espanso.exe"
+          scripts\build_windows_resources.ps1
       - name: Download and install Inno Setup
         run: choco install innosetup --no-progress
       - name: Build installer
         shell: pwsh
         run: |
-            Install-Module -Name 'PSTOML' -Force
-            scripts\build_windows_installer.ps1
+          Install-Module -Name 'PSTOML' -Force
+          scripts\build_windows_installer.ps1
       - name: Build portable mode archive
         shell: pwsh
         run: |
-            scripts\build_windows_portable.ps1
+          scripts\build_windows_portable.ps1
       - uses: actions/upload-artifact@main
         name: "Upload artifacts"
         with:
@@ -263,15 +264,15 @@ jobs:
     outputs:
       snap-file: ${{ steps.build-snap.outputs.snap }}
     steps:
-    - uses: actions/checkout@v7
-    - uses: snapcore/action-build@v1
-      id: build-snap
-    - run: |
-        sudo snap install --classic --dangerous ${{ steps.build-snap.outputs.snap }}
-    - uses: snapcore/action-publish@v1
-      if: startsWith(github.ref, 'refs/tags/')
-      env:
-        SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN }}
-      with:
-        snap: ${{ steps.build-snap.outputs.snap }}
-        release: candidate
+      - uses: actions/checkout@v7
+      - uses: snapcore/action-build@v1
+        id: build-snap
+      - run: |
+          sudo snap install --classic --dangerous ${{ steps.build-snap.outputs.snap }}
+      - uses: snapcore/action-publish@v1
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.STORE_LOGIN }}
+        with:
+          snap: ${{ steps.build-snap.outputs.snap }}
+          release: candidate
