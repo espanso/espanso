@@ -19,13 +19,15 @@
 
 use super::{CliModule, CliModuleArgs};
 
+mod edit;
 mod exec;
 mod list;
+
+pub(crate) use edit::{add_subcommand, remove_subcommand};
 
 pub fn new() -> CliModule {
     CliModule {
         requires_paths: true,
-        requires_config: true,
         subcommand: "match".to_string(),
         entry: match_main,
         ..Default::default()
@@ -34,24 +36,26 @@ pub fn new() -> CliModule {
 
 fn match_main(args: CliModuleArgs) -> i32 {
     let cli_args = args.cli_args.expect("missing cli_args");
-    let config_store = args.config_store.expect("missing config_store");
-    let match_store = args.match_store.expect("missing match_store");
     let paths = args.paths.expect("missing paths");
 
-    if let Some(sub_args) = cli_args.subcommand_matches("list") {
-        if let Err(err) = list::list_main(sub_args, config_store, match_store) {
-            eprintln!("unable to list matches: {err:?}");
-            return 1;
-        }
-    } else if let Some(sub_args) = cli_args.subcommand_matches("exec") {
-        if let Err(err) = exec::exec_main(sub_args, &paths) {
-            eprintln!("unable to exec match: {err:?}");
-            return 1;
-        }
+    let result = if let Some(sub) = cli_args.subcommand_matches("list") {
+        crate::config::load_config(&paths.config)
+            .and_then(|cfg| list::list_main(sub, cfg.config_store, cfg.match_store))
+            .map_err(|err| format!("unable to list matches: {err:?}"))
+    } else if let Some(sub) = cli_args.subcommand_matches("exec") {
+        exec::exec_main(sub, &paths).map_err(|err| format!("unable to exec match: {err:?}"))
+    } else if let Some(sub) = cli_args.subcommand_matches("add") {
+        edit::add_main(sub, &paths.config).map_err(|err| format!("unable to add match: {err:?}"))
+    } else if let Some(sub) = cli_args.subcommand_matches("remove") {
+        edit::remove_main(sub, &paths.config)
+            .map_err(|err| format!("unable to remove match: {err:?}"))
     } else {
-        eprintln!("Invalid use, please run 'espanso match --help' to get more information.");
+        Err("Invalid use, please run 'espanso match --help' to get more information.".to_string())
+    };
+
+    if let Err(msg) = result {
+        eprintln!("{msg}");
         return 1;
     }
-
     0
 }

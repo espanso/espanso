@@ -380,6 +380,8 @@ For example, specifying 'email' is equivalent to 'match/email.yml'."#))
                 .number_of_values(1)
             )
         )
+        .subcommand(cli::match_cli::add_subcommand())
+        .subcommand(cli::match_cli::remove_subcommand())
     )
     .subcommand(
       SubCommand::with_name("package")

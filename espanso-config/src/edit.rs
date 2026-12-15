@@ -1,0 +1,289 @@
+/*
+ * This file is part of espanso.
+ *
+ * Copyright (C) 2019-2026 Federico Terzi and the espanso contributors
+ *
+ * espanso is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * espanso is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::str::FromStr;
+
+use anyhow::{anyhow, bail, ensure, Context, Result};
+use regex::Regex;
+use yaml_edit::{Document, Mapping, ScalarValue, Sequence};
+
+use crate::matches::group::loader::yaml::parse::YAMLMatchGroup;
+use crate::util::is_yaml_empty;
+
+#[derive(Debug, Clone, Default)]
+pub struct NewMatch {
+    pub label: Option<String>,
+    pub triggers: Vec<String>,
+    pub regex: Option<String>,
+    pub replace: String,
+    pub word: bool,
+    pub propagate_case: bool,
+}
+
+pub fn add_match(path: &Path, entry: &NewMatch) -> Result<()> {
+    validate_new_match(entry)?;
+    let (has_bom, original) = read_yaml(path, true)?;
+    let body = original.as_str();
+    let item = build_match_mapping(entry);
+
+    let updated = if is_yaml_empty(body) {
+        let doc = Document::new_mapping();
+        doc.set("matches", single_seq(item));
+        match body {
+            "" => doc.to_string(),
+            s if s.ends_with('\n') => format!("{s}{doc}"),
+            s => format!("{s}\n{doc}"),
+        }
+    } else {
+        let doc = Document::from_str(body).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+        let root = doc
+            .as_mapping()
+            .with_context(|| format!("expected YAML mapping in {}", path.display()))?;
+        match root.get("matches") {
+            Some(n)
+                if n.as_sequence()
+                    .is_some_and(|s| !(s.is_empty() && s.is_flow_style())) =>
+            {
+                n.as_sequence().unwrap().push(item);
+            }
+            Some(n) if n.as_sequence().is_none() && !is_null_node(&n) => {
+                bail!("'matches' is not a sequence in {}", path.display());
+            }
+            _ => {
+                root.set("matches", single_seq(item));
+            }
+        }
+        doc.to_string()
+    };
+
+    validate_and_write(path, has_bom, updated)
+}
+
+pub fn remove_matches(path: &Path, needle: &str, remove_all: bool) -> Result<usize> {
+    ensure!(!needle.is_empty(), "trigger cannot be empty");
+    let (has_bom, original) = read_yaml(path, false)?;
+    let body = original.as_str();
+
+    let matches = YAMLMatchGroup::parse_from_str(body)?
+        .matches
+        .unwrap_or_default();
+    let indices: Vec<usize> = matches
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            m.trigger.as_deref() == Some(needle)
+                || m.regex.as_deref() == Some(needle)
+                || m.triggers
+                    .as_ref()
+                    .is_some_and(|ts| ts.iter().any(|t| t == needle))
+        })
+        .map(|(i, _)| i)
+        .collect();
+
+    ensure!(!indices.is_empty(), "no match for '{needle}'");
+    ensure!(
+        indices.len() == 1 || remove_all,
+        "found {} matches; pass --all",
+        indices.len()
+    );
+
+    let doc = Document::from_str(body).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let seq = doc
+        .get_sequence("matches")
+        .context("missing 'matches' sequence")?;
+    ensure!(seq.len() == matches.len(), "sequence length mismatch");
+    for &idx in indices.iter().rev() {
+        seq.remove(idx);
+    }
+
+    validate_and_write(path, has_bom, doc.to_string())?;
+    Ok(indices.len())
+}
+
+fn read_yaml(path: &Path, allow_missing: bool) -> Result<(bool, String)> {
+    if allow_missing && !path.exists() {
+        return Ok((false, String::new()));
+    }
+    let raw =
+        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    Ok(match raw.strip_prefix('\u{FEFF}') {
+        Some(rest) => (true, rest.to_string()),
+        None => (false, raw),
+    })
+}
+
+fn single_seq(item: Mapping) -> Sequence {
+    let seq = Sequence::new_pending_block();
+    seq.push(item);
+    seq
+}
+
+fn validate_new_match(entry: &NewMatch) -> Result<()> {
+    ensure!(
+        !entry.triggers.is_empty() ^ entry.regex.is_some(),
+        "provide either --trigger or --regex"
+    );
+    ensure!(
+        entry.triggers.iter().all(|t| !t.trim().is_empty()),
+        "trigger cannot be blank"
+    );
+    if let Some(pat) = &entry.regex {
+        ensure!(!pat.is_empty(), "regex cannot be empty");
+        Regex::new(pat).with_context(|| format!("invalid regex '{pat}'"))?;
+    }
+    Ok(())
+}
+
+fn build_match_mapping(entry: &NewMatch) -> Mapping {
+    let q = ScalarValue::double_quoted;
+    let map = Mapping::new();
+    if let Some(label) = &entry.label {
+        map.set("label", q(label));
+    }
+    if let Some(pat) = &entry.regex {
+        map.set("regex", q(pat));
+    } else if entry.triggers.len() == 1 {
+        map.set("trigger", q(&entry.triggers[0]));
+    } else {
+        let seq = Sequence::new_flow();
+        for t in &entry.triggers {
+            seq.push(q(t));
+        }
+        map.set("triggers", seq);
+    }
+    map.set("replace", q(&entry.replace));
+    if entry.word {
+        map.set("word", true);
+    }
+    if entry.propagate_case {
+        map.set("propagate_case", true);
+    }
+    map
+}
+
+fn is_null_node(node: &yaml_edit::YamlNode) -> bool {
+    node.as_scalar()
+        .is_some_and(|s| matches!(s.as_string().as_str(), "" | "null" | "Null" | "NULL" | "~"))
+}
+
+fn validate_and_write(path: &Path, has_bom: bool, mut text: String) -> Result<()> {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let output = if has_bom {
+        format!("\u{FEFF}{text}")
+    } else {
+        text
+    };
+    YAMLMatchGroup::parse_from_str(&output).context("generated invalid YAML")?;
+
+    let target = match fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path)?,
+        _ => path.to_path_buf(),
+    };
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+
+    let mut tmp = tempfile::Builder::new()
+        .prefix(".espanso-")
+        .suffix(".tmp")
+        .tempfile_in(parent)?;
+    tmp.write_all(output.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(&target).map_err(|e| e.error)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::matches::group::loader::yaml::parse::YAMLMatch;
+    use tempdir::TempDir;
+
+    fn mk(t: &str, r: &str) -> NewMatch {
+        NewMatch {
+            triggers: vec![t.into()],
+            replace: r.into(),
+            ..Default::default()
+        }
+    }
+
+    fn load(p: &Path) -> Vec<YAMLMatch> {
+        YAMLMatchGroup::parse_from_file(p)
+            .unwrap()
+            .matches
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn preserves_comments_and_handles_variants() {
+        let dir = TempDir::new("edit_preserve").unwrap();
+        let path = dir.path().join("base.yml");
+        fs::write(
+            &path,
+            "# Top\nmatches:\n  # Keep\n  - trigger: \":hi\"\n    replace: \"hello\" # inline\n",
+        )
+        .unwrap();
+
+        let has_comments = |p: &Path| {
+            let s = fs::read_to_string(p).unwrap();
+            s.contains("# Top") && s.contains("# Keep") && s.contains("# inline")
+        };
+        let mut bye = mk(":bye", "goodbye");
+        bye.word = true;
+        add_match(&path, &bye).unwrap();
+        assert!(has_comments(&path) && load(&path).len() == 2);
+        assert_eq!(remove_matches(&path, ":bye", false).unwrap(), 1);
+        assert!(has_comments(&path) && load(&path)[0].trigger.as_deref() == Some(":hi"));
+
+        for (name, initial) in [
+            ("new.yml", None),
+            ("comments.yml", Some("# Only comments\n")),
+            ("flow.yml", Some("matches: []\n")),
+            ("null.yml", Some("matches:\n")),
+            ("imports.yml", Some("imports:\n  - \"_sub.yml\"\n")),
+        ] {
+            let p = dir.path().join(name);
+            if let Some(c) = initial {
+                fs::write(&p, c).unwrap();
+            }
+            add_match(&p, &mk(":x", "y")).unwrap();
+            assert_eq!(load(&p)[0].trigger.as_deref(), Some(":x"), "{name}");
+        }
+    }
+
+    #[test]
+    fn remove_ambiguous_all_and_readd() {
+        let dir = TempDir::new("edit_remove").unwrap();
+        let path = dir.path().join("base.yml");
+        let init = "matches:\n  - trigger: \":dup\"\n    replace: \"1\"\n  - triggers: [\":dup\", \":other\"]\n    replace: \"2\"\n";
+        fs::write(&path, init).unwrap();
+
+        assert!(remove_matches(&path, ":dup", false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), init);
+        assert_eq!(remove_matches(&path, ":dup", true).unwrap(), 2);
+        assert!(load(&path).is_empty());
+
+        add_match(&path, &mk(":fresh", "ok")).unwrap();
+        assert_eq!(load(&path)[0].trigger.as_deref(), Some(":fresh"));
+    }
+}
