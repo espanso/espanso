@@ -30,6 +30,8 @@ fn cc_config() {
 
     println!("cargo:rustc-link-lib=static=espansoui");
     println!("cargo:rustc-link-lib=dylib=user32");
+    // Needed for RegGetValueW (taskbar theme detection)
+    println!("cargo:rustc-link-lib=dylib=advapi32");
     #[cfg(target_env = "gnu")]
     println!("cargo:rustc-link-lib=dylib=stdc++");
 

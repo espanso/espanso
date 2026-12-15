@@ -58,6 +58,8 @@ typedef struct {
     UIOptions options;
     NOTIFYICONDATA nid;
     HICON g_icons[MAX_ICON_COUNT];
+    HICON g_light_icons[MAX_ICON_COUNT];
+    int32_t current_icon_index;
 
     // Rust interop
     void *rust_instance;
@@ -66,6 +68,43 @@ typedef struct {
 
 // Needed to detect when Explorer crashes
 UINT WM_TASKBARCREATED = RegisterWindowMessage(L"TaskbarCreated");
+
+/*
+ * Returns true if the taskbar (and therefore the notification area) is using
+ * the light theme. The taskbar follows the "system" theme, not the "apps" one.
+ * If the value is missing (Windows versions before 1903), the taskbar is dark.
+ */
+bool ui_is_taskbar_light_theme() {
+    DWORD value = 0;
+    DWORD size = sizeof(value);
+    LSTATUS status = RegGetValueW(
+        HKEY_CURRENT_USER,
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"SystemUsesLightTheme", RRF_RT_REG_DWORD, NULL, &value, &size);
+    return status == ERROR_SUCCESS && value != 0;
+}
+
+/*
+ * Returns the tray icon matching the given index and the current taskbar
+ * theme, falling back to the default icon if no light variant is available.
+ */
+HICON ui_get_themed_icon(UIVariables *variables, int32_t index) {
+    if (ui_is_taskbar_light_theme() && variables->g_light_icons[index]) {
+        return variables->g_light_icons[index];
+    }
+    return variables->g_icons[index];
+}
+
+/*
+ * Applies the current icon (taking the theme into account) to the tray.
+ */
+void ui_refresh_tray_icon(UIVariables *variables) {
+    variables->nid.hIcon =
+        ui_get_themed_icon(variables, variables->current_icon_index);
+    if (variables->options.show_icon) {
+        Shell_NotifyIcon(NIM_MODIFY, &variables->nid);
+    }
+}
 
 /*
  * Message handler procedure for the window
@@ -88,6 +127,9 @@ LRESULT CALLBACK ui_window_procedure(HWND window, unsigned int msg, WPARAM wp,
         // Free the tray icons
         for (int i = 0; i < variables->options.icon_paths_count; i++) {
             DeleteObject(variables->g_icons[i]);
+            if (variables->g_light_icons[i]) {
+                DeleteObject(variables->g_light_icons[i]);
+            }
         }
 
         // Free the window variables
@@ -128,12 +170,18 @@ LRESULT CALLBACK ui_window_procedure(HWND window, unsigned int msg, WPARAM wp,
             break;
         }
 
-        variables->nid.hIcon = variables->g_icons[index];
-        if (variables->options.show_icon) {
-            Shell_NotifyIcon(NIM_MODIFY, &variables->nid);
-        }
+        variables->current_icon_index = index;
+        ui_refresh_tray_icon(variables);
 
         break;
+    }
+    case WM_SETTINGCHANGE: // System settings changed, e.g. light/dark theme
+    {
+        if (variables && lp &&
+            wcscmp((LPCWSTR)lp, L"ImmersiveColorSet") == 0) {
+            ui_refresh_tray_icon(variables);
+        }
+        return DefWindowProc(window, msg, wp, lp);
     }
     case APPWM_ICON_CLICK: // Click on the tray icon
     {
@@ -160,6 +208,8 @@ LRESULT CALLBACK ui_window_procedure(HWND window, unsigned int msg, WPARAM wp,
     default:
         if (msg == WM_TASKBARCREATED) { // Explorer crashed, recreate the icon
             if (variables->options.show_icon) {
+                variables->nid.hIcon = ui_get_themed_icon(
+                    variables, variables->current_icon_index);
                 Shell_NotifyIcon(NIM_ADD, &variables->nid);
             }
         }
@@ -233,6 +283,14 @@ void *ui_initialize(void *_self, UIOptions _options, int32_t *error_code) {
                     NULL, variables->options.icon_paths[i], IMAGE_ICON, 0, 0,
                     LR_DEFAULTCOLOR | LR_SHARED | LR_DEFAULTSIZE |
                         LR_LOADFROMFILE);
+
+                if (variables->options.light_icon_paths[i][0] != L'\0') {
+                    variables->g_light_icons[i] = (HICON)LoadImage(
+                        NULL, variables->options.light_icon_paths[i],
+                        IMAGE_ICON, 0, 0,
+                        LR_DEFAULTCOLOR | LR_SHARED | LR_DEFAULTSIZE |
+                            LR_LOADFROMFILE);
+                }
             }
 
             // Hide the window
@@ -250,7 +308,8 @@ void *ui_initialize(void *_self, UIOptions _options, int32_t *error_code) {
             variables->nid.uID = 1;
             variables->nid.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
             variables->nid.uCallbackMessage = APPWM_ICON_CLICK;
-            variables->nid.hIcon = variables->g_icons[0];
+            variables->current_icon_index = 0;
+            variables->nid.hIcon = ui_get_themed_icon(variables, 0);
             StringCchCopyW(variables->nid.szTip,
                            ARRAYSIZE(variables->nid.szTip), L"espanso");
 
