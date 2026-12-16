@@ -39,10 +39,13 @@ pub struct NewMatch {
     pub propagate_case: bool,
 }
 
-pub fn add_match(path: &Path, entry: &NewMatch) -> Result<()> {
+pub fn add_match(path: &Path, entry: &NewMatch, force: bool) -> Result<()> {
     validate_new_match(entry)?;
     let (has_bom, original) = read_yaml(path, true)?;
     let body = original.as_str();
+    if !force && !is_yaml_empty(body) {
+        check_duplicates(path, body, entry)?;
+    }
     let item = build_match_mapping(entry);
 
     let updated = if is_yaml_empty(body) {
@@ -135,6 +138,39 @@ fn single_seq(item: Mapping) -> Sequence {
     let seq = Sequence::new_pending_block();
     seq.push(item);
     seq
+}
+
+fn check_duplicates(path: &Path, body: &str, entry: &NewMatch) -> Result<()> {
+    let matches = YAMLMatchGroup::parse_from_str(body)
+        .with_context(|| format!("failed to parse {}", path.display()))?
+        .matches
+        .unwrap_or_default();
+
+    if let Some(pat) = &entry.regex {
+        ensure!(
+            !matches
+                .iter()
+                .any(|m| m.regex.as_deref() == Some(pat.as_str())),
+            "regex '{pat}' already exists in {}; pass --force to add a duplicate",
+            path.display()
+        );
+    }
+
+    for trigger in &entry.triggers {
+        let exists = matches.iter().any(|m| {
+            m.trigger.as_deref() == Some(trigger.as_str())
+                || m.triggers
+                    .as_ref()
+                    .is_some_and(|ts| ts.iter().any(|t| t == trigger))
+        });
+        ensure!(
+            !exists,
+            "trigger '{trigger}' already exists in {}; pass --force to add a duplicate",
+            path.display()
+        );
+    }
+
+    Ok(())
 }
 
 fn validate_new_match(entry: &NewMatch) -> Result<()> {
@@ -250,7 +286,7 @@ mod tests {
         };
         let mut bye = mk(":bye", "goodbye");
         bye.word = true;
-        add_match(&path, &bye).unwrap();
+        add_match(&path, &bye, false).unwrap();
         assert!(has_comments(&path) && load(&path).len() == 2);
         assert_eq!(remove_matches(&path, ":bye", false).unwrap(), 1);
         assert!(has_comments(&path) && load(&path)[0].trigger.as_deref() == Some(":hi"));
@@ -266,7 +302,7 @@ mod tests {
             if let Some(c) = initial {
                 fs::write(&p, c).unwrap();
             }
-            add_match(&p, &mk(":x", "y")).unwrap();
+            add_match(&p, &mk(":x", "y"), false).unwrap();
             assert_eq!(load(&p)[0].trigger.as_deref(), Some(":x"), "{name}");
         }
     }
@@ -283,7 +319,58 @@ mod tests {
         assert_eq!(remove_matches(&path, ":dup", true).unwrap(), 2);
         assert!(load(&path).is_empty());
 
-        add_match(&path, &mk(":fresh", "ok")).unwrap();
+        add_match(&path, &mk(":fresh", "ok"), false).unwrap();
         assert_eq!(load(&path)[0].trigger.as_deref(), Some(":fresh"));
+    }
+
+    #[test]
+    fn duplicate_check_and_force_append() {
+        let dir = TempDir::new("edit_dup").unwrap();
+        let path = dir.path().join("base.yml");
+        let other = dir.path().join("other.yml");
+        let init = "# Keep\nmatches:\n  - trigger: \":hi\"\n    replace: \"hello\"\n  - triggers: [\":a\", \":b\"]\n    replace: \"ab\"\n  - regex: \":d(?P<n>\\\\d+)\"\n    replace: \"num\"\n";
+        fs::write(&path, init).unwrap();
+
+        // Collisions against trigger, triggers, multi-trigger entry, and regex all fail without modifying file
+        assert!(add_match(&path, &mk(":hi", "hello 2"), false).is_err());
+        assert!(add_match(&path, &mk(":b", "b2"), false).is_err());
+        let multi = NewMatch {
+            triggers: vec![":new".into(), ":a".into()],
+            replace: "both".into(),
+            ..Default::default()
+        };
+        assert!(add_match(&path, &multi, false).is_err());
+        let dup_regex = NewMatch {
+            regex: Some(r":d(?P<n>\d+)".into()),
+            replace: "num 2".into(),
+            ..Default::default()
+        };
+        assert!(add_match(&path, &dup_regex, false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), init);
+
+        // Same trigger in another file is allowed (same-file check only)
+        add_match(&other, &mk(":hi", "other"), false).unwrap();
+        assert_eq!(load(&other).len(), 1);
+
+        // Trigger and regex with the same pattern do not collide
+        let regex_same_text = NewMatch {
+            regex: Some(":hi".into()),
+            replace: "regex hi".into(),
+            ..Default::default()
+        };
+        add_match(&path, &regex_same_text, false).unwrap();
+
+        // --force appends duplicates while preserving comments
+        add_match(&path, &mk(":hi", "hello 2"), true).unwrap();
+        add_match(&path, &dup_regex, true).unwrap();
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains("# Keep"));
+        let matches = load(&path);
+        assert_eq!(matches.len(), 6);
+        assert_eq!(matches[0].replace.as_deref(), Some("hello"));
+        assert_eq!(matches[4].trigger.as_deref(), Some(":hi"));
+        assert_eq!(matches[4].replace.as_deref(), Some("hello 2"));
+        assert_eq!(matches[5].regex.as_deref(), Some(r":d(?P<n>\d+)"));
+        assert_eq!(matches[5].replace.as_deref(), Some("num 2"));
     }
 }
