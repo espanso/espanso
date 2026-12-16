@@ -60,6 +60,11 @@ pub(crate) fn add_subcommand() -> App<'static> {
         .arg(flag("label", Some('l'), "Optional label").takes_value(true))
         .arg(flag("word", Some('w'), "Only trigger on word boundaries"))
         .arg(flag("propagate-case", None, "Propagate trigger casing"))
+        .arg(flag(
+            "force",
+            None,
+            "Add even if the trigger or regex already exists in the file",
+        ))
 }
 
 pub(crate) fn remove_subcommand() -> App<'static> {
@@ -89,7 +94,7 @@ pub fn add_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
         word: cli_args.is_present("word"),
         propagate_case: cli_args.is_present("propagate-case"),
     };
-    add_match(&target, &entry)?;
+    add_match(&target, &entry, cli_args.is_present("force"))?;
     println!("Added match to {}", target.display());
     Ok(())
 }
@@ -161,11 +166,31 @@ mod tests {
             assert!(text.contains(expected), "missing {expected} in:\n{text}");
         }
 
-        let rem = remove_subcommand().get_matches_from(["remove", "-t", ":ty", "-f", "custom.yml"]);
+        let dup =
+            add_subcommand().get_matches_from(["add", "-t", ":ty", "-r", "again", "-f", "custom"]);
+        assert!(add_main(&dup, dir.path()).is_err());
+
+        let forced = add_subcommand()
+            .get_matches_from(["add", "-t", ":ty", "-r", "again", "-f", "custom", "--force"]);
+        add_main(&forced, dir.path()).unwrap();
+        let text_forced = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            text_forced.contains("hello") && text_forced.contains("again"),
+            "{text_forced}"
+        );
+
+        let rem = remove_subcommand().get_matches_from([
+            "remove",
+            "-t",
+            ":ty",
+            "-f",
+            "custom.yml",
+            "--all",
+        ]);
         remove_main(&rem, dir.path()).unwrap();
         let after = std::fs::read_to_string(&file).unwrap();
         assert!(
-            !after.contains(":ty") && !after.contains("hello"),
+            !after.contains(":ty") && !after.contains("hello") && !after.contains("again"),
             "{after}"
         );
 
