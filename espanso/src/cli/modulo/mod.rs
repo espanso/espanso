@@ -64,8 +64,8 @@ fn modulo_main(args: CliModuleArgs) -> i32 {
         return textview::textview_main(matches, &icon_paths);
     }
 
-    if cli_args.subcommand_matches("troubleshoot").is_some() {
-        return troubleshoot::troubleshoot_main(&paths, &icon_paths);
+    if let Some(matches) = cli_args.subcommand_matches("troubleshoot") {
+        return troubleshoot::troubleshoot_main(matches, &icon_paths);
     }
 
     0

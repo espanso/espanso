@@ -17,28 +17,73 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::process::{Child, Command};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, Stdio};
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use crossbeam::channel::Receiver;
 use crossbeam::select;
-use log::info;
+use log::{error, info};
 
 use crate::cli::util::CommandExt;
 use crate::cli::PathsOverrides;
 use crate::config::ConfigLoadResult;
 use crate::error_eprintln;
+use crate::gui::modulo::manager::ModuloManager;
+use crate::gui::modulo::troubleshoot::{
+    TroubleshootAnswer, TroubleshootRequest, TROUBLESHOOT_ARGS,
+};
 use crate::path::Paths;
 use crate::preferences::Preferences;
 
-pub fn launch_troubleshoot(paths_overrides: &PathsOverrides) -> Result<TroubleshootGuard> {
-    let espanso_exe_path = std::env::current_exe()?;
-    let mut command = Command::new(espanso_exe_path.to_string_lossy().to_string());
-    command.args(["modulo", "troubleshoot"]);
-    command.with_paths_overrides(paths_overrides);
+pub fn launch_troubleshoot(
+    paths: &Paths,
+    paths_overrides: &PathsOverrides,
+    request: &TroubleshootRequest,
+) -> Result<TroubleshootGuard> {
+    let body = serde_json::to_string(request)?;
+    let preferences = crate::preferences::get_default(&paths.runtime)?;
 
-    let child = command.spawn()?;
+    let mut command = ModuloManager::ui_command(TROUBLESHOOT_ARGS)?;
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command.with_paths_overrides(paths_overrides);
+    crate::util::set_command_flags(&mut command);
+
+    let mut child = command.spawn()?;
+    let mut stdin = child.stdin.take().context("missing stdin")?;
+    let stdout = child.stdout.take().context("missing stdout")?;
+    let stderr = child.stderr.take().context("missing stderr")?;
+
+    // The window can stay open for a long time, so the daemon can't wait for it.
+    // These threads end when the window is closed.
+    std::thread::Builder::new()
+        .name("troubleshoot-answers".to_string())
+        .spawn(move || {
+            if let Err(err) = stdin.write_all(body.as_bytes()) {
+                error!("unable to send the errors to the troubleshoot GUI: {err}");
+            }
+            drop(stdin);
+
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                match serde_json::from_str::<TroubleshootAnswer>(&line) {
+                    Ok(answer) => preferences.set_should_display_troubleshoot_for_non_fatal_errors(
+                        !answer.dont_show_again,
+                    ),
+                    Err(err) => error!("invalid answer from the troubleshoot GUI: {err}"),
+                }
+            }
+        })?;
+    std::thread::Builder::new()
+        .name("troubleshoot-errors".to_string())
+        .spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                error!("troubleshoot GUI reported an error: {line}");
+            }
+        })?;
 
     Ok(TroubleshootGuard::new(child))
 }
@@ -71,7 +116,7 @@ impl Drop for TroubleshootGuard {
 pub enum LoadResult {
     Correct(ConfigLoadResult),
     Warning(ConfigLoadResult, Option<TroubleshootGuard>),
-    Fatal(TroubleshootGuard),
+    Fatal(Option<TroubleshootGuard>),
 }
 
 pub fn load_config_or_troubleshoot(paths: &Paths, paths_overrides: &PathsOverrides) -> LoadResult {
@@ -86,7 +131,8 @@ pub fn load_config_or_troubleshoot(paths: &Paths, paths_overrides: &PathsOverrid
                     .expect("unable to get preferences");
 
                 if preferences.should_display_troubleshoot_for_non_fatal_errors() {
-                    match launch_troubleshoot(paths_overrides) {
+                    let request = TroubleshootRequest::non_fatal(&load_result.non_fatal_errors);
+                    match launch_troubleshoot(paths, paths_overrides, &request) {
                         Ok(handle) => {
                             troubleshoot_handle = Some(handle);
                         }
@@ -99,9 +145,17 @@ pub fn load_config_or_troubleshoot(paths: &Paths, paths_overrides: &PathsOverrid
                 LoadResult::Warning(load_result, troubleshoot_handle)
             }
         }
-        Err(_) => LoadResult::Fatal(
-            launch_troubleshoot(paths_overrides).expect("unable to launch troubleshoot GUI"),
-        ),
+        Err(config_err) => {
+            let request = TroubleshootRequest::fatal(&config_err, &paths.config);
+            match launch_troubleshoot(paths, paths_overrides, &request) {
+                Ok(handle) => LoadResult::Fatal(Some(handle)),
+                Err(err) => {
+                    error_eprintln!("unable to launch troubleshoot GUI: {}", err);
+                    error_eprintln!("{:?}", config_err);
+                    LoadResult::Fatal(None)
+                }
+            }
+        }
     }
 }
 
@@ -118,7 +172,7 @@ pub fn load_config_or_troubleshoot_until_config_is_correct_or_abort(
         _troubleshoot_guard = match load_config_or_troubleshoot(paths, paths_overrides) {
             LoadResult::Correct(result) => return Ok((result, None)),
             LoadResult::Warning(result, guard) => return Ok((result, guard)),
-            LoadResult::Fatal(guard) => Some(guard),
+            LoadResult::Fatal(guard) => guard,
         };
 
         loop {

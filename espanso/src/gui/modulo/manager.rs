@@ -43,7 +43,7 @@ impl ModuloManager {
     ///
     /// With modulo, this is `espanso modulo <args>`. Without it, this is
     /// `<espanso dir>/espanso-ui <args>`.
-    fn ui_command(args: &[&str]) -> Result<Command> {
+    pub fn ui_command(args: &[&str]) -> Result<Command> {
         let exec_path = std::env::current_exe().expect("unable to obtain current exec path");
 
         let mut command = if cfg!(feature = "modulo") {

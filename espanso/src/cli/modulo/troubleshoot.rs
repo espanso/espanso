@@ -1,7 +1,7 @@
 /*
  * This file is part of espanso.
  *
- * Copyright (C) 2019-2 file: (), errors: ()  file: (), errors: () 021 Federico Terzi
+ * Copyright (C) 2019-2021 Federico Terzi
  *
  * espanso is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -17,19 +17,35 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::io::Write;
 use std::path::Path;
 
+use crate::gui::modulo::troubleshoot::{
+    TroubleshootAnswer, TroubleshootErrorLevel, TroubleshootRequest,
+};
 use crate::icon::IconPaths;
-use crate::path::Paths;
-use crate::preferences::Preferences;
-use espanso_modulo::troubleshooting::{TroubleshootingHandlers, TroubleshootingOptions};
+use clap::ArgMatches;
+use espanso_modulo::troubleshooting::{
+    ErrorLevel, ErrorRecord, ErrorSet, TroubleshootingHandlers, TroubleshootingOptions,
+};
 
-pub fn troubleshoot_main(paths: &Paths, icon_paths: &IconPaths) -> i32 {
-    let preferences =
-        crate::preferences::get_default(&paths.runtime).expect("unable to initialize preferences");
+pub fn troubleshoot_main(matches: &ArgMatches, icon_paths: &IconPaths) -> i32 {
+    let input_file = matches
+        .value_of("input_file")
+        .expect("missing input, please specify the -i option");
+    let data = if input_file == "-" {
+        std::io::read_to_string(std::io::stdin()).expect("unable to obtain input from stdin")
+    } else {
+        std::fs::read_to_string(input_file).expect("unable to read input file")
+    };
+    let request: TroubleshootRequest =
+        serde_json::from_str(&data).expect("unable to parse troubleshoot request");
 
-    let dont_show_again_handler = Box::new(move |dont_show: bool| {
-        preferences.set_should_display_troubleshoot_for_non_fatal_errors(!dont_show);
+    let dont_show_again_handler = Box::new(|dont_show_again: bool| {
+        let answer = serde_json::to_string(&TroubleshootAnswer { dont_show_again })
+            .expect("unable to encode answer as JSON");
+        // Espanso might have exited in the meantime, so the write can fail
+        let _ = writeln!(std::io::stdout(), "{answer}");
     });
 
     let open_file_handler = Box::new(move |file_path: &Path| {
@@ -38,54 +54,24 @@ pub fn troubleshoot_main(paths: &Paths, icon_paths: &IconPaths) -> i32 {
         }
     });
 
-    let (is_fatal_error, error_sets) = match crate::config::load_config(&paths.config) {
-        Ok(config_result) => {
-            let error_sets = config_result
-                .non_fatal_errors
+    let error_sets = request
+        .error_sets
+        .into_iter()
+        .map(|error_set| ErrorSet {
+            file: error_set.file,
+            errors: error_set
+                .errors
                 .into_iter()
-                .map(|error_set| espanso_modulo::troubleshooting::ErrorSet {
-                    file: Some(error_set.file),
-                    errors: error_set
-                        .errors
-                        .into_iter()
-                        .map(|error| espanso_modulo::troubleshooting::ErrorRecord {
-                            level: match error.level {
-                                espanso_config::error::ErrorLevel::Error => {
-                                    espanso_modulo::troubleshooting::ErrorLevel::Error
-                                }
-                                espanso_config::error::ErrorLevel::Warning => {
-                                    espanso_modulo::troubleshooting::ErrorLevel::Warning
-                                }
-                            },
-                            message: format!("{:?}", error.error),
-                        })
-                        .collect(),
+                .map(|error| ErrorRecord {
+                    level: match error.level {
+                        TroubleshootErrorLevel::Error => ErrorLevel::Error,
+                        TroubleshootErrorLevel::Warning => ErrorLevel::Warning,
+                    },
+                    message: error.message,
                 })
-                .collect();
-
-            (false, error_sets)
-        }
-        Err(err) => {
-            let message = format!("{err:?}");
-            let file_path = if message.contains("missing default config") {
-                let default_file_path = paths.config.join("config").join("default.yml");
-                Some(default_file_path)
-            } else {
-                None
-            };
-
-            (
-                true,
-                vec![espanso_modulo::troubleshooting::ErrorSet {
-                    file: file_path,
-                    errors: vec![espanso_modulo::troubleshooting::ErrorRecord {
-                        level: espanso_modulo::troubleshooting::ErrorLevel::Error,
-                        message: format!("{err:?}"),
-                    }],
-                }],
-            )
-        }
-    };
+                .collect(),
+        })
+        .collect();
 
     espanso_modulo::troubleshooting::show(TroubleshootingOptions {
         window_icon_path: icon_paths
@@ -93,7 +79,7 @@ pub fn troubleshoot_main(paths: &Paths, icon_paths: &IconPaths) -> i32 {
             .as_ref()
             .map(|path| path.to_string_lossy().to_string()),
         error_sets,
-        is_fatal_error,
+        is_fatal_error: request.is_fatal_error,
         handlers: TroubleshootingHandlers {
             dont_show_again_changed: Some(dont_show_again_handler),
             open_file: Some(open_file_handler),
