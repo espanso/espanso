@@ -255,7 +255,23 @@ For example, specifying 'email' is equivalent to 'match/email.yml'."#))
                 .help("Window title to display"),
             ),
         )
-        .subcommand(SubCommand::with_name("troubleshoot").about("Display the troubleshooting GUI"))
+        .subcommand(
+          SubCommand::with_name("troubleshoot")
+            .about("Display the troubleshooting GUI")
+            .arg(
+              Arg::with_name("input_file")
+                .short('i')
+                .takes_value(true)
+                .help("Input file or - for stdin"),
+            )
+            .arg(
+              Arg::with_name("json")
+                .short('j')
+                .required(false)
+                .takes_value(false)
+                .help("Interpret the input data as JSON (the only supported format)"),
+            ),
+        )
         .subcommand(
           SubCommand::with_name("welcome")
             .about("Display the welcome screen")

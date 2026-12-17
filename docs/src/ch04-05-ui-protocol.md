@@ -1,7 +1,7 @@
 # UI protocol
 
-Espanso doesn't draw its search bar, forms and text views in the worker process.
-It starts a separate **UI process** for each window, and talks to it through
+Espanso doesn't draw its search bar, forms, text views and troubleshooting window
+in its own processes. It starts a separate **UI process** for each window, and talks to it through
 arguments, stdin and stdout. This page describes that protocol, so that other UIs
 can implement it.
 
@@ -13,7 +13,7 @@ can implement it.
 The arguments and the data are the same in both cases. The code is in
 `espanso/src/gui/modulo/`.
 
-The troubleshooting, welcome and wizard windows are not part of this protocol yet.
+The welcome and wizard windows are not part of this protocol yet.
 
 ## Rules for every window
 
@@ -21,8 +21,8 @@ The troubleshooting, welcome and wizard windows are not part of this protocol ye
 - The input is UTF-8 on stdin. Read it until the end of the stream.
 - For `search` and `form`, write **one JSON object** to stdout, in UTF-8 and
   **without a byte order mark**. Don't write anything else there, such as logs.
-- Espanso waits for the process **to exit**, not for the window to close, and
-  there is no timeout. If the UI hands the request to another process that is
+- For `search` and `form`, espanso waits for the process **to exit**, not for the
+  window to close, and there is no timeout. If the UI hands the request to another process that is
   already running, the process started by espanso must stay alive until it has
   written the answer.
 - Exit as soon as the window closes. Espanso inserts the text right after that, so
@@ -181,6 +181,57 @@ the file in `<path>`. The text is plain, not JSON, so it has no
 
 There is no answer, and espanso doesn't wait for the process: don't write to stdout
 or stderr, because nobody reads them.
+
+## `troubleshoot`
+
+```console
+espanso-ui troubleshoot -j -i -
+```
+
+Shows the problems that espanso found in the configuration files. Espanso has
+already loaded them, so the UI must not read them again.
+
+```json
+{
+  "protocol_version": 1,
+  "is_fatal_error": false,
+  "error_sets": [
+    {
+      "file": "C:\\Users\\user\\AppData\\Roaming\\espanso\\match\\base.yml",
+      "errors": [
+        { "level": "error", "message": "unable to parse match\n\nCaused by: ..." }
+      ]
+    }
+  ]
+}
+```
+
+| Field              | Type    | Description                                                |
+| ------------------ | ------- | ---------------------------------------------------------- |
+| `protocol_version` | integer | See [Versioning](#versioning)                              |
+| `is_fatal_error`   | boolean | `true` if espanso can't work until the problem is fixed    |
+| `error_sets`       | array   | The problems, grouped by file                              |
+
+In each group, `file` is the path of the file, or `null` if the problem isn't in a
+specific one. It might not exist, when the problem is that it's missing. Each
+error has a `level`, `error` or `warning`, and a `message` that can have several
+lines.
+
+This window is different from the others, because espanso keeps working while it's
+open:
+
+- Espanso **kills the process** when the configuration changes, and starts a new
+  one if there are still problems. Don't leave anything to do at exit.
+- If `is_fatal_error` is `true` when espanso starts, closing the window also stops
+  espanso.
+- If `is_fatal_error` is `false`, offer a "don't show again" option. Each time the
+  user changes it, write one line to stdout, and flush it:
+
+  ```json
+  { "dont_show_again": true }
+  ```
+
+  Espanso saves it immediately. If the user doesn't change it, write nothing.
 
 ## Changing the protocol
 

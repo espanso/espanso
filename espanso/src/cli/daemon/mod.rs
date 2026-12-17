@@ -161,7 +161,7 @@ fn daemon_main(args: CliModuleArgs) -> i32 {
                 true
               }
               troubleshoot::LoadResult::Fatal(guard) => {
-                _current_troubleshoot_guard = Some(guard);
+                _current_troubleshoot_guard = guard;
                 error!("critical error while loading config, could not restart worker");
                 false
               }
