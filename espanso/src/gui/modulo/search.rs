@@ -21,9 +21,9 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{collections::HashMap, convert::TryInto};
 
-use crate::gui::{SearchItem, SearchUI};
+use crate::gui::{MatchDetails, SearchItem, SearchUI};
 
-use super::manager::ModuloManager;
+use super::{manager::ModuloManager, PROTOCOL_VERSION};
 
 pub trait ModuloSearchUIOptionProvider {
     fn get_post_search_delay(&self) -> usize;
@@ -49,6 +49,7 @@ impl<'a> ModuloSearchUI<'a> {
 impl SearchUI for ModuloSearchUI<'_> {
     fn show(&self, items: &[SearchItem], hint: Option<&str>) -> anyhow::Result<Option<String>> {
         let modulo_config = ModuloSearchConfig {
+            protocol_version: PROTOCOL_VERSION,
             title: "espanso",
             hint,
             items: convert_items(items),
@@ -83,6 +84,7 @@ impl SearchUI for ModuloSearchUI<'_> {
 
 #[derive(Debug, Serialize)]
 struct ModuloSearchConfig<'a> {
+    protocol_version: u32,
     title: &'a str,
     hint: Option<&'a str>,
     items: Vec<ModuloSearchItemConfig<'a>>,
@@ -95,6 +97,8 @@ struct ModuloSearchItemConfig<'a> {
     trigger: Option<&'a str>,
     search_terms: Vec<&'a str>,
     is_builtin: bool,
+    #[serde(flatten)]
+    details: Option<&'a MatchDetails>,
 }
 
 fn convert_items(items: &'_ [SearchItem]) -> Vec<ModuloSearchItemConfig<'_>> {
@@ -113,6 +117,87 @@ fn convert_items(items: &'_ [SearchItem]) -> Vec<ModuloSearchItemConfig<'_>> {
                     .collect()
             },
             is_builtin: item.is_builtin,
+            details: item.details.as_ref(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gui::MatchKind;
+    use serde_json::json;
+
+    fn payload() -> String {
+        let items = [
+            SearchItem {
+                id: "1".to_string(),
+                label: "Greeting".to_string(),
+                tag: Some(":hi".to_string()),
+                additional_search_terms: vec![":hi".to_string()],
+                is_builtin: false,
+                details: Some(MatchDetails {
+                    kind: MatchKind::Markdown,
+                    is_regex: false,
+                    preview: Some("**Hello**".to_string()),
+                    source: None,
+                }),
+            },
+            SearchItem {
+                id: "2".to_string(),
+                label: "Choice".to_string(),
+                tag: None,
+                additional_search_terms: vec![],
+                is_builtin: false,
+                details: None,
+            },
+        ];
+
+        serde_json::to_string(&ModuloSearchConfig {
+            protocol_version: PROTOCOL_VERSION,
+            title: "espanso",
+            hint: None,
+            items: convert_items(&items),
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn search_payload_follows_the_documented_protocol() {
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload()).unwrap(),
+            json!({
+                "protocol_version": 1,
+                "title": "espanso",
+                "hint": null,
+                "items": [
+                    {
+                        "id": "1",
+                        "label": "Greeting",
+                        "trigger": ":hi",
+                        "search_terms": [":hi"],
+                        "is_builtin": false,
+                        "kind": "markdown",
+                        "is_regex": false,
+                        "preview": "**Hello**"
+                    },
+                    {
+                        "id": "2",
+                        "label": "Choice",
+                        "trigger": null,
+                        "search_terms": [],
+                        "is_builtin": false
+                    }
+                ]
+            })
+        );
+    }
+
+    #[cfg(feature = "modulo")]
+    #[test]
+    fn modulo_accepts_the_search_payload() {
+        let config: espanso_modulo::search::config::SearchConfig =
+            serde_json::from_str(&payload()).unwrap();
+        assert_eq!(config.items.len(), 2);
+    }
 }

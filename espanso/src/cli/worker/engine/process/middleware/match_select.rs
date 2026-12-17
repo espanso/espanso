@@ -20,7 +20,7 @@
 use espanso_engine::process::MatchSelector;
 use log::error;
 
-use crate::gui::{SearchItem, SearchUI};
+use crate::gui::{MatchDetails, SearchItem, SearchUI};
 
 const MAX_LABEL_LEN: usize = 100;
 
@@ -34,6 +34,7 @@ pub struct MatchSummary<'a> {
     pub tag: Option<&'a str>,
     pub additional_search_terms: Vec<&'a str>,
     pub is_builtin: bool,
+    pub details: Option<MatchDetails>,
 }
 
 pub struct MatchSelectorAdapter<'a> {
@@ -72,6 +73,7 @@ impl MatchSelector for MatchSelectorAdapter<'_> {
                         .map(String::from)
                         .collect(),
                     is_builtin: m.is_builtin,
+                    details: m.details,
                 }
             })
             .collect();

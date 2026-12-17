@@ -20,6 +20,7 @@
 use std::{collections::HashMap, path::Path};
 
 use anyhow::Result;
+use serde::Serialize;
 
 pub mod modulo;
 
@@ -34,6 +35,28 @@ pub struct SearchItem {
     pub tag: Option<String>,
     pub additional_search_terms: Vec<String>,
     pub is_builtin: bool,
+    pub details: Option<MatchDetails>,
+}
+
+/// Optional information about a user match, for UIs that show more than its label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MatchDetails {
+    pub kind: MatchKind,
+    pub is_regex: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MatchKind {
+    Text,
+    Markdown,
+    Html,
+    Image,
+    Form,
 }
 
 pub trait FormUI {

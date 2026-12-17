@@ -13,6 +13,7 @@
   - [Dev recipes and cookbook](./ch04-02-recipes-and-cookbook.md)
   - [Creating a release](./ch04-03-creating-a-release.md)
   - [AI-assisted contributions](./ch04-04-ai-assisted-contributions.md)
+  - [UI protocol](./ch04-05-ui-protocol.md)
 - [Extra](./ch05-00-extra.md)
   - [Manual testing](./ch05-01-manual-testing.md)
   - [Schemas](./ch05-02-schemas.md)
