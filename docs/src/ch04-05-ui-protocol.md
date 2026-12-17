@@ -1,0 +1,191 @@
+# UI protocol
+
+Espanso doesn't draw its search bar, forms and text views in the worker process.
+It starts a separate **UI process** for each window, and talks to it through
+arguments, stdin and stdout. This page describes that protocol, so that other UIs
+can implement it.
+
+| Build                      | Command that espanso runs                           |
+| -------------------------- | --------------------------------------------------- |
+| With the `modulo` feature  | `espanso modulo <subcommand> ...`                   |
+| Without it                 | `espanso-ui <subcommand> ...`, from the same folder as the espanso executable (`espanso-ui.exe` on Windows) |
+
+The arguments and the data are the same in both cases. The code is in
+`espanso/src/gui/modulo/`.
+
+The troubleshooting, welcome and wizard windows are not part of this protocol yet.
+
+## Rules for every window
+
+- There is one process per window. Espanso starts it when it needs the window.
+- The input is UTF-8 on stdin. Read it until the end of the stream.
+- For `search` and `form`, write **one JSON object** to stdout, in UTF-8 and
+  **without a byte order mark**. Don't write anything else there, such as logs.
+- Espanso waits for the process **to exit**, not for the window to close, and
+  there is no timeout. If the UI hands the request to another process that is
+  already running, the process started by espanso must stay alive until it has
+  written the answer.
+- Exit as soon as the window closes. Espanso inserts the text right after that, so
+  the previous application must have the focus again.
+- If something fails, write the reason to stderr, write nothing to stdout, and
+  exit with a non-zero code. Espanso logs everything it receives on stderr as an
+  error, and treats an empty stdout as a failure. A user that cancels is not a
+  failure: each window has its own answer for that.
+
+## Versioning
+
+The JSON requests have a `protocol_version` field, an integer. The current version
+is **1**. Requests without the field come from older versions of espanso, and have
+the same format as version 1 without the optional fields.
+
+- Adding an optional field does **not** change the version. UIs must ignore the
+  fields they don't know, and must work when an optional field is missing.
+- Any other change (removing a field, or changing its name, type or meaning)
+  increases the version.
+- A UI that receives a version higher than the one it supports should fail, as
+  described above.
+
+The answers have no version. In particular, every key in the answer of a form is
+the name of a field.
+
+## `search`
+
+```console
+espanso-ui search -j -i -
+```
+
+Shows a list of items, and lets the user filter it and choose one. It's used for
+the search bar, to choose between several matches with the same trigger, and for
+the `choice` extension.
+
+```json
+{
+  "protocol_version": 1,
+  "title": "espanso",
+  "hint": "Search matches by content or trigger (or type > to see commands)",
+  "items": [
+    {
+      "id": "12",
+      "label": "Work signature",
+      "trigger": ":sig",
+      "search_terms": ["signature", ":sig"],
+      "is_builtin": false,
+      "kind": "text",
+      "is_regex": false,
+      "preview": "Best regards,\n{{my_name}}",
+      "source": "C:\\Users\\user\\AppData\\Roaming\\espanso\\match\\base.yml"
+    }
+  ]
+}
+```
+
+| Field              | Type             | Description                                          |
+| ------------------ | ---------------- | ---------------------------------------------------- |
+| `protocol_version` | integer          | See [Versioning](#versioning)                        |
+| `title`            | string           | Title of the window                                  |
+| `hint`             | string or `null` | Help text to show in the window                      |
+| `items`            | array            | The items to choose from, in no particular order     |
+
+Each item has:
+
+| Field          | Type             | Description                                              |
+| -------------- | ---------------- | -------------------------------------------------------- |
+| `id`           | string           | Identifies the item in the answer. It's only valid for this request |
+| `label`        | string           | Text of the item, with 100 characters at most for matches. It can have line breaks |
+| `trigger`      | string or `null` | The first trigger of the match, or its regular expression |
+| `search_terms` | array of strings | More text that should find this item. It can be empty    |
+| `is_builtin`   | boolean          | `true` for espanso's own commands. Show them only when the query starts with `>`, and hide the other items in that case |
+
+Matches of the user also have these **optional** fields. Built-in commands and the
+`choice` extension don't send them. Modulo ignores them.
+
+| Field      | Type    | Description                                                    |
+| ---------- | ------- | -------------------------------------------------------------- |
+| `kind`     | string  | What the match inserts: `text`, `markdown`, `html`, `image` or `form`. A match that asks for a form is always `form` |
+| `is_regex` | boolean | `true` if `trigger` is a regular expression                    |
+| `preview`  | string  | The replacement text, with 1000 characters at most. Variables are **not** evaluated, and the fields of a `form` look like `{{form1.name}}`. Images don't have it |
+| `source`   | string  | Path of the file that defines the match                        |
+
+The answer has the `id` of the chosen item, or `null` if the user cancels:
+
+```json
+{ "selected": "12" }
+```
+
+The UI only chooses. Espanso expands the match afterwards, and if that match has a
+form, it starts a new process with `form`.
+
+## `form`
+
+```console
+espanso-ui form -j -i -
+```
+
+```json
+{
+  "protocol_version": 1,
+  "title": "espanso",
+  "layout": "Hi [[name]],\nthis is about [[topic]]",
+  "fields": {
+    "topic": {
+      "type": "choice",
+      "default": "Billing",
+      "values": ["Billing", "Support"]
+    }
+  },
+  "max_form_width": 700,
+  "max_form_height": 500
+}
+```
+
+| Field              | Type    | Description                                                |
+| ------------------ | ------- | ---------------------------------------------------------- |
+| `protocol_version` | integer | See [Versioning](#versioning)                              |
+| `title`            | string  | Title of the window                                        |
+| `layout`           | string  | The text of the form. `[[name]]` is the place of a field. The old syntax, `{{name}}`, is also valid |
+| `fields`           | object  | Options of the fields, by name. A field that is in `layout` but not here is a `text` field with no default |
+| `max_form_width`   | integer | Maximum width of the window, in pixels                     |
+| `max_form_height`  | integer | Maximum height of the window, in pixels                    |
+
+Modulo shows each line of the layout as a row, and skips the empty ones.
+
+The options depend on the `type` of the field. `default` is a string or `null` in
+all of them.
+
+| `type`   | Control                             | Other options                              |
+| -------- | ----------------------------------- | ------------------------------------------ |
+| `text`   | Text box                            | `multiline` (boolean)                      |
+| `choice` | Drop-down list, with one selection  | `values` (array of strings)                |
+| `list`   | List that allows several selections | `values` (array of strings), `separator` (string) |
+
+The answer has the value of **every** field in the layout, always as a string:
+
+```json
+{ "name": "Ada", "topic": "Billing" }
+```
+
+- The value of a `list` is the selected values joined with `separator`.
+- A field with no value is an empty string.
+- If the user cancels, the answer is an empty object, `{}`.
+
+## `textview`
+
+```console
+espanso-ui textview --title "Espanso Logs" -i <path>
+espanso-ui textview --title "Some title" -i -
+```
+
+Shows read-only text. With `-i -` the text comes from stdin, and otherwise from
+the file in `<path>`. The text is plain, not JSON, so it has no
+`protocol_version`.
+
+There is no answer, and espanso doesn't wait for the process: don't write to stdout
+or stderr, because nobody reads them.
+
+## Changing the protocol
+
+1. Change the structs in `espanso/src/gui/modulo/`, and their tests.
+2. Update this page in the same PR.
+3. If the change isn't just a new optional field, increase `PROTOCOL_VERSION` in
+   `espanso/src/gui/modulo/mod.rs`, and tell the maintainers of the UIs, like
+   [espanso-win](https://github.com/espanso/espanso-win).

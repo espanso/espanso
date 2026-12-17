@@ -21,14 +21,18 @@ use std::collections::HashMap;
 
 use espanso_config::{
     config::ConfigStore,
-    matches::{store::MatchStore, Match, MatchCause, MatchEffect},
+    matches::{store::MatchStore, Match, MatchCause, MatchEffect, TextFormat},
 };
 use espanso_engine::event::internal::DetectedMatch;
 
 use super::{builtin::BuiltInMatch, engine::process::middleware::match_select::MatchSummary};
+use crate::gui::{MatchDetails, MatchKind};
+
+const MAX_PREVIEW_LEN: usize = 1000;
 
 pub struct MatchCache<'a> {
     cache: HashMap<i32, &'a Match>,
+    sources: HashMap<i32, &'a str>,
 }
 
 impl<'a> MatchCache<'a> {
@@ -42,7 +46,10 @@ impl<'a> MatchCache<'a> {
             cache.insert(m.id, m);
         }
 
-        Self { cache }
+        Self {
+            cache,
+            sources: match_store.source_paths(),
+        }
     }
 
     fn ids(&self) -> Vec<i32> {
@@ -120,6 +127,33 @@ impl<'a> CombinedMatchCache<'a> {
     }
 }
 
+fn match_details(m: &Match, source: Option<&str>) -> MatchDetails {
+    let (kind, preview) = match &m.effect {
+        MatchEffect::Text(text) => {
+            let kind = if text.vars.iter().any(|var| var.var_type == "form") {
+                MatchKind::Form
+            } else {
+                match text.format {
+                    TextFormat::Plain => MatchKind::Text,
+                    TextFormat::Markdown => MatchKind::Markdown,
+                    TextFormat::Html => MatchKind::Html,
+                }
+            };
+            let preview = text.replace.chars().take(MAX_PREVIEW_LEN).collect();
+            (kind, Some(preview))
+        }
+        MatchEffect::Image(_) => (MatchKind::Image, None),
+        MatchEffect::None => (MatchKind::Text, None),
+    };
+
+    MatchDetails {
+        kind,
+        is_regex: matches!(m.cause, MatchCause::Regex(_)),
+        preview,
+        source: source.map(String::from),
+    }
+}
+
 impl<'a> super::engine::process::middleware::match_select::MatchProvider<'a>
     for CombinedMatchCache<'a>
 {
@@ -133,6 +167,10 @@ impl<'a> super::engine::process::middleware::match_select::MatchProvider<'a>
                     tag: m.cause_description(),
                     additional_search_terms: m.search_terms(),
                     is_builtin: false,
+                    details: Some(match_details(
+                        m,
+                        self.user_match_cache.sources.get(&m.id).copied(),
+                    )),
                 },
                 MatchVariant::Builtin(m) => MatchSummary {
                     id: m.id,
@@ -140,6 +178,7 @@ impl<'a> super::engine::process::middleware::match_select::MatchProvider<'a>
                     tag: m.triggers.first().map(String::as_ref),
                     additional_search_terms: vec![],
                     is_builtin: true,
+                    details: None,
                 },
             })
             .collect()
@@ -216,5 +255,39 @@ impl espanso_engine::process::MatchResolver for CombinedMatchCache<'_> {
         matches.extend(builtin_matches);
 
         matches
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use espanso_config::matches::{RegexCause, TextEffect, Variable};
+
+    #[test]
+    fn match_details_of_a_regex_form() {
+        let m = Match {
+            cause: MatchCause::Regex(RegexCause {
+                regex: ":hi\\d".to_string(),
+            }),
+            effect: MatchEffect::Text(TextEffect {
+                replace: "é".repeat(MAX_PREVIEW_LEN + 1),
+                vars: vec![Variable {
+                    var_type: "form".to_string(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        assert_eq!(
+            match_details(&m, Some("base.yml")),
+            MatchDetails {
+                kind: MatchKind::Form,
+                is_regex: true,
+                preview: Some("é".repeat(MAX_PREVIEW_LEN)),
+                source: Some("base.yml".to_string()),
+            }
+        );
     }
 }

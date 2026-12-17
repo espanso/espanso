@@ -74,6 +74,13 @@ impl MatchStore for DefaultMatchStore {
     fn loaded_paths(&self) -> Vec<String> {
         self.groups.keys().cloned().collect()
     }
+
+    fn source_paths(&self) -> HashMap<StructId, &str> {
+        self.groups
+            .iter()
+            .flat_map(|(path, group)| group.matches.iter().map(|m| (m.id, path.as_str())))
+            .collect()
+    }
 }
 
 fn load_match_groups_recursively(
@@ -187,6 +194,36 @@ mod tests {
 
     fn create_vars(vars: &[&str]) -> Vec<Variable> {
         vars.iter().map(|var| create_test_var(var)).collect()
+    }
+
+    #[test]
+    fn match_store_source_paths() {
+        use_test_directory(|_, match_dir, _| {
+            let base_file = match_dir.join("base.yml");
+            std::fs::write(
+                &base_file,
+                "imports: [\"_other.yml\"]\nmatches: [{trigger: a, replace: b}]",
+            )
+            .unwrap();
+            let other_file = match_dir.join("_other.yml");
+            std::fs::write(&other_file, "matches: [{trigger: c, replace: d}]").unwrap();
+
+            let base_path = base_file.to_string_lossy().to_string();
+            let (match_store, errors) = DefaultMatchStore::load(std::slice::from_ref(&base_path));
+            assert!(errors.is_empty());
+
+            let sources = match_store.source_paths();
+            let source_of = |trigger: &str| {
+                let matches = match_store.query(std::slice::from_ref(&base_path)).matches;
+                let m = matches
+                    .iter()
+                    .find(|m| m.cause_description() == Some(trigger))
+                    .unwrap();
+                PathBuf::from(sources[&m.id])
+            };
+            assert_eq!(source_of("a"), base_file);
+            assert_eq!(source_of("c"), other_file);
+        });
     }
 
     #[test]

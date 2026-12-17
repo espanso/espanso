@@ -24,7 +24,7 @@ use std::convert::TryInto;
 
 use crate::gui::{FormField, FormUI};
 
-use super::manager::ModuloManager;
+use super::{manager::ModuloManager, PROTOCOL_VERSION};
 
 pub trait ModuloFormUIOptionProvider {
     fn get_post_form_delay(&self) -> usize;
@@ -56,6 +56,7 @@ impl FormUI for ModuloFormUI<'_> {
         fields: &HashMap<String, FormField>,
     ) -> anyhow::Result<Option<HashMap<String, String>>> {
         let modulo_form_config = ModuloFormConfig {
+            protocol_version: PROTOCOL_VERSION,
             title: "espanso",
             layout,
             fields: convert_fields_into_object(fields),
@@ -92,6 +93,7 @@ impl FormUI for ModuloFormUI<'_> {
 
 #[derive(Debug, Serialize)]
 struct ModuloFormConfig<'a> {
+    protocol_version: u32,
     title: &'a str,
     layout: &'a str,
     fields: Map<String, Value>,
@@ -127,4 +129,54 @@ fn convert_fields_into_object(fields: &HashMap<String, FormField>) -> Map<String
         obj.insert(name.clone(), value);
     }
     obj
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn payload() -> String {
+        let fields = HashMap::from([(
+            "name".to_string(),
+            FormField::Text {
+                default: None,
+                multiline: true,
+            },
+        )]);
+
+        serde_json::to_string(&ModuloFormConfig {
+            protocol_version: PROTOCOL_VERSION,
+            title: "espanso",
+            layout: "Hello [[name]]",
+            fields: convert_fields_into_object(&fields),
+            max_form_width: 700,
+            max_form_height: 500,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn form_payload_follows_the_documented_protocol() {
+        assert_eq!(
+            serde_json::from_str::<Value>(&payload()).unwrap(),
+            json!({
+                "protocol_version": 1,
+                "title": "espanso",
+                "layout": "Hello [[name]]",
+                "fields": {
+                    "name": { "type": "text", "default": null, "multiline": true }
+                },
+                "max_form_width": 700,
+                "max_form_height": 500
+            })
+        );
+    }
+
+    #[cfg(feature = "modulo")]
+    #[test]
+    fn modulo_accepts_the_form_payload() {
+        let config: espanso_modulo::form::config::FormConfig =
+            serde_json::from_str(&payload()).unwrap();
+        assert!(config.fields.contains_key("name"));
+    }
 }

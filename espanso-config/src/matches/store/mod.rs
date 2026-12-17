@@ -17,7 +17,9 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use crate::error::NonFatalErrorSet;
+use std::collections::HashMap;
+
+use crate::{counter::StructId, error::NonFatalErrorSet};
 
 use super::{Match, Variable};
 
@@ -26,6 +28,8 @@ mod default;
 pub trait MatchStore: Send {
     fn query(&'_ self, paths: &[String]) -> MatchSet<'_>;
     fn loaded_paths(&self) -> Vec<String>;
+    /// Path of the file that defines each match, by match id.
+    fn source_paths(&self) -> HashMap<StructId, &str>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
