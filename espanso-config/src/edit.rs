@@ -189,24 +189,35 @@ fn validate_new_match(entry: &NewMatch) -> Result<()> {
     Ok(())
 }
 
+fn yaml_scalar(value: &str) -> ScalarValue {
+    let single_quotable = value.chars().all(|c| {
+        matches!(c, '\t' | '\x20'..='\x7E' | '\u{A0}'..='\u{FFFD}' | '\u{10000}'..)
+            && !matches!(c, '\u{2028}' | '\u{2029}' | '\u{FEFF}')
+    });
+    if single_quotable {
+        ScalarValue::single_quoted(value)
+    } else {
+        ScalarValue::string(value)
+    }
+}
+
 fn build_match_mapping(entry: &NewMatch) -> Mapping {
-    let q = ScalarValue::double_quoted;
     let map = Mapping::new();
     if let Some(label) = &entry.label {
-        map.set("label", q(label));
+        map.set("label", yaml_scalar(label));
     }
     if let Some(pat) = &entry.regex {
-        map.set("regex", q(pat));
+        map.set("regex", yaml_scalar(pat));
     } else if entry.triggers.len() == 1 {
-        map.set("trigger", q(&entry.triggers[0]));
+        map.set("trigger", yaml_scalar(&entry.triggers[0]));
     } else {
         let seq = Sequence::new_flow();
         for t in &entry.triggers {
-            seq.push(q(t));
+            seq.push(yaml_scalar(t));
         }
         map.set("triggers", seq);
     }
-    map.set("replace", q(&entry.replace));
+    map.set("replace", yaml_scalar(&entry.replace));
     if entry.word {
         map.set("word", true);
     }
@@ -372,5 +383,105 @@ mod tests {
         assert_eq!(matches[4].replace.as_deref(), Some("hello 2"));
         assert_eq!(matches[5].regex.as_deref(), Some(r":d(?P<n>\d+)"));
         assert_eq!(matches[5].replace.as_deref(), Some("num 2"));
+    }
+
+    #[test]
+    fn keeps_utf8_readable_and_handles_quoting_edge_cases() {
+        let dir = TempDir::new("edit_utf8").unwrap();
+        let path = dir.path().join("base.yml");
+
+        // Accented text, emoji, CJK, apostrophes, double quotes, and backslashes stay literal
+        let mut utf8 = mk(":ñ", "It's café 😀 日本語 \"ok\" \\path");
+        utf8.label = Some("España 👏🏼".into());
+        add_match(&path, &utf8, false).unwrap();
+
+        // Flow triggers with YAML indicators, commas, apostrophes, and UTF-8 stay safely quoted & readable
+        let flow = NewMatch {
+            triggers: vec![":->".into(), ":>-".into(), "a'b".into(), "a, ñ".into()],
+            replace: "true".into(),
+            ..Default::default()
+        };
+        add_match(&path, &flow, false).unwrap();
+
+        // Regex with UTF-8 and backslashes stays literal
+        let regex = NewMatch {
+            regex: Some(r":año(?P<n>\d+)".into()),
+            replace: "años".into(),
+            ..Default::default()
+        };
+        add_match(&path, &regex, false).unwrap();
+
+        // Multi-line replace with UTF-8 + trailing field (word: true) stays readable and valid
+        let mut multiline = mk(":multi", "line 1 ñ\n  indented 😀");
+        multiline.word = true;
+        add_match(&path, &multiline, false).unwrap();
+
+        // Control chars / CR / whitespace-only lines / tabs / empty string round-trip cleanly
+        add_match(&path, &mk(":ctrl", "a\r\nb\x07\u{2028}c"), false).unwrap();
+        add_match(&path, &mk(":wsline", "line 1\n \nline 2"), false).unwrap();
+        add_match(&path, &mk(":tab", " col1\tcol2 "), false).unwrap();
+        add_match(&path, &mk(":empty", ""), false).unwrap();
+
+        // Brand-new file starting with a leading-space multi-line replace + trailing field
+        let multi_path = dir.path().join("multi.yml");
+        let mut first_multi = mk(":first", "  indented ñ\nline 2 😀");
+        first_multi.word = true;
+        add_match(&multi_path, &first_multi, false).unwrap();
+        let multi_raw = fs::read_to_string(&multi_path).unwrap();
+        assert!(
+            multi_raw.contains("indented ñ") && multi_raw.contains("line 2 😀"),
+            "expected literal UTF-8 in:\n{multi_raw}"
+        );
+        let multi_matches = load(&multi_path);
+        assert_eq!(
+            multi_matches[0].replace.as_deref(),
+            Some("  indented ñ\nline 2 😀")
+        );
+        assert_eq!(multi_matches[0].word, Some(true));
+
+        let raw = fs::read_to_string(&path).unwrap();
+        for literal in [
+            ":ñ",
+            "café 😀 日本語",
+            "España 👏🏼",
+            "a, ñ",
+            ":año",
+            "line 1 ñ",
+            "indented 😀",
+        ] {
+            assert!(
+                raw.contains(literal),
+                "expected literal '{literal}' in:\n{raw}"
+            );
+        }
+        assert!(
+            !raw.contains("\\xF1") && !raw.contains("\\U0001F600"),
+            "unexpected unicode escape in:\n{raw}"
+        );
+
+        let matches = load(&path);
+        assert_eq!(matches.len(), 8);
+        assert_eq!(matches[0].label.as_deref(), Some("España 👏🏼"));
+        assert_eq!(matches[0].trigger.as_deref(), Some(":ñ"));
+        assert_eq!(
+            matches[0].replace.as_deref(),
+            Some("It's café 😀 日本語 \"ok\" \\path")
+        );
+        assert_eq!(
+            matches[1].triggers.as_deref(),
+            Some(&[":->".into(), ":>-".into(), "a'b".into(), "a, ñ".into()][..])
+        );
+        assert_eq!(matches[1].replace.as_deref(), Some("true"));
+        assert_eq!(matches[2].regex.as_deref(), Some(r":año(?P<n>\d+)"));
+        assert_eq!(matches[2].replace.as_deref(), Some("años"));
+        assert_eq!(
+            matches[3].replace.as_deref(),
+            Some("line 1 ñ\n  indented 😀")
+        );
+        assert_eq!(matches[3].word, Some(true));
+        assert_eq!(matches[4].replace.as_deref(), Some("a\r\nb\x07\u{2028}c"));
+        assert_eq!(matches[5].replace.as_deref(), Some("line 1\n \nline 2"));
+        assert_eq!(matches[6].replace.as_deref(), Some(" col1\tcol2 "));
+        assert_eq!(matches[7].replace.as_deref(), Some(""));
     }
 }
