@@ -18,4 +18,5 @@
  */
 
 void ActivateApp();
+void ActivateWindow(NSWindow *window);
 void SetWindowStyles(NSWindow *window);
