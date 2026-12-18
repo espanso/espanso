@@ -69,14 +69,18 @@ pub(crate) fn add_subcommand() -> App<'static> {
 
 pub(crate) fn remove_subcommand() -> App<'static> {
     SubCommand::with_name("remove")
-        .about("Remove a match from a match file")
+        .about("Remove a trigger or match from a match file")
         .arg(
             flag("trigger", Some('t'), "Trigger or regex to remove")
                 .required(true)
                 .takes_value(true),
         )
         .arg(file_arg())
-        .arg(flag("all", None, "Remove all matching entries"))
+        .arg(flag(
+            "all",
+            None,
+            "Remove the trigger from all matching entries",
+        ))
 }
 
 pub fn add_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
@@ -106,7 +110,7 @@ pub fn remove_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
     let target = resolve_match_file(config_dir, cli_args.value_of("file"))?;
     let removed = remove_matches(&target, needle, cli_args.is_present("all"))?;
     println!(
-        "Removed {removed} match(es) for '{needle}' from {}",
+        "Removed '{needle}' from {removed} match entry(ies) in {}",
         target.display()
     );
     Ok(())
@@ -190,8 +194,20 @@ mod tests {
         remove_main(&rem, dir.path()).unwrap();
         let after = std::fs::read_to_string(&file).unwrap();
         assert!(
-            !after.contains(":ty") && !after.contains("hello") && !after.contains("again"),
+            !after.contains(":ty")
+                && !after.contains("again")
+                && after.contains(":thanks")
+                && after.contains("hello"),
             "{after}"
+        );
+
+        let rem_last =
+            remove_subcommand().get_matches_from(["remove", "-t", ":thanks", "-f", "custom.yml"]);
+        remove_main(&rem_last, dir.path()).unwrap();
+        let after_last = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !after_last.contains(":thanks") && !after_last.contains("hello"),
+            "{after_last}"
         );
 
         let both =

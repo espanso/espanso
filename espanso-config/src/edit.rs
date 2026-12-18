@@ -24,9 +24,9 @@ use std::str::FromStr;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
-use yaml_edit::{Document, Mapping, ScalarValue, Sequence};
+use yaml_edit::{Document, Mapping, ScalarValue, Sequence, SyntaxKind};
 
-use crate::matches::group::loader::yaml::parse::YAMLMatchGroup;
+use crate::matches::group::loader::yaml::parse::{YAMLMatch, YAMLMatchGroup};
 use crate::util::is_yaml_empty;
 
 #[derive(Debug, Clone, Default)]
@@ -115,11 +115,75 @@ pub fn remove_matches(path: &Path, needle: &str, remove_all: bool) -> Result<usi
         .context("missing 'matches' sequence")?;
     ensure!(seq.len() == matches.len(), "sequence length mismatch");
     for &idx in indices.iter().rev() {
-        seq.remove(idx);
+        remove_match_entry(&seq, idx, &matches[idx], needle)?;
     }
 
     validate_and_write(path, has_bom, doc.to_string())?;
     Ok(indices.len())
+}
+
+fn remove_match_entry(seq: &Sequence, idx: usize, entry: &YAMLMatch, needle: &str) -> Result<()> {
+    let direct_match =
+        entry.trigger.as_deref() == Some(needle) || entry.regex.as_deref() == Some(needle);
+    let Some(triggers) = entry.triggers.as_deref().filter(|_| !direct_match) else {
+        seq.remove(idx);
+        return Ok(());
+    };
+
+    let remove_positions: Vec<usize> = triggers
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.as_str() == needle)
+        .map(|(i, _)| i)
+        .collect();
+    let remaining: Vec<&str> = triggers
+        .iter()
+        .filter(|t| t.as_str() != needle)
+        .map(String::as_str)
+        .collect();
+
+    if remaining.is_empty() {
+        seq.remove(idx);
+        return Ok(());
+    }
+
+    let node = seq.get(idx).context("missing match entry")?;
+    let map = node
+        .as_mapping()
+        .context("cannot edit trigger in non-mapping match entry")?;
+    let triggers_entries: Vec<_> = map.find_all_entries_by_key("triggers").collect();
+    ensure!(
+        triggers_entries.len() == 1,
+        "cannot edit match entry with missing or duplicate 'triggers' key"
+    );
+    let triggers_text = triggers_entries[0].to_string();
+    ensure!(
+        !yaml_edit::lex(&triggers_text)
+            .iter()
+            .any(|(kind, _)| *kind == SyntaxKind::ANCHOR),
+        "cannot edit anchored 'triggers' field"
+    );
+    let triggers_seq = map
+        .get_sequence("triggers")
+        .context("cannot edit non-sequence 'triggers' field")?;
+    ensure!(
+        triggers_seq.len() == triggers.len(),
+        "triggers sequence length mismatch"
+    );
+
+    if remaining.len() == 1 && !map.contains_key("trigger") {
+        map.set("triggers", yaml_scalar(remaining[0]));
+        ensure!(
+            map.rename_key("triggers", "trigger"),
+            "failed to rename 'triggers' to 'trigger'"
+        );
+    } else {
+        for &pos in remove_positions.iter().rev() {
+            triggers_seq.remove(pos);
+        }
+    }
+
+    Ok(())
 }
 
 fn read_yaml(path: &Path, allow_missing: bool) -> Result<(bool, String)> {
@@ -328,10 +392,205 @@ mod tests {
         assert!(remove_matches(&path, ":dup", false).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), init);
         assert_eq!(remove_matches(&path, ":dup", true).unwrap(), 2);
+
+        let after = load(&path);
+        assert_eq!(after.len(), 1);
+        assert_eq!(after[0].trigger.as_deref(), Some(":other"));
+        assert!(after[0].triggers.is_none());
+        assert_eq!(after[0].replace.as_deref(), Some("2"));
+
+        assert_eq!(remove_matches(&path, ":other", false).unwrap(), 1);
         assert!(load(&path).is_empty());
 
         add_match(&path, &mk(":fresh", "ok"), false).unwrap();
         assert_eq!(load(&path)[0].trigger.as_deref(), Some(":fresh"));
+    }
+
+    #[test]
+    fn remove_single_trigger_from_multi_trigger_entries() {
+        let dir = TempDir::new("edit_remove_multi").unwrap();
+
+        // 1. Flow sequence (3 -> 2 -> collapse to trigger -> delete whole entry), preserving comments & UTF-8
+        let flow = dir.path().join("flow.yml");
+        fs::write(
+            &flow,
+            "# Header\nmatches:\n  # Keep entry comment\n  - label: \"greet\"\n    triggers: [\":a\", \":b\", \":ñ 😀\"] # triggers note\n    replace: \"hello\" # inline\n",
+        )
+        .unwrap();
+
+        assert_eq!(remove_matches(&flow, ":b", false).unwrap(), 1);
+        let raw = fs::read_to_string(&flow).unwrap();
+        assert!(
+            raw.contains("# Header")
+                && raw.contains("# Keep entry comment")
+                && raw.contains("# triggers note")
+                && raw.contains("# inline"),
+            "{raw}"
+        );
+        let m = load(&flow);
+        assert_eq!(m.len(), 1);
+        assert_eq!(
+            m[0].triggers.as_deref(),
+            Some(&[":a".into(), ":ñ 😀".into()][..])
+        );
+        assert!(m[0].trigger.is_none());
+
+        assert_eq!(remove_matches(&flow, ":a", false).unwrap(), 1);
+        let raw = fs::read_to_string(&flow).unwrap();
+        assert!(
+            raw.contains("# Header")
+                && raw.contains("# Keep entry comment")
+                && raw.contains("# triggers note")
+                && raw.contains("# inline")
+                && raw.contains("trigger: ':ñ 😀'")
+                && !raw.contains("triggers:"),
+            "{raw}"
+        );
+        let m = load(&flow);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].trigger.as_deref(), Some(":ñ 😀"));
+        assert!(m[0].triggers.is_none());
+        assert_eq!(m[0].label.as_deref(), Some("greet"));
+        assert_eq!(m[0].replace.as_deref(), Some("hello"));
+
+        assert_eq!(remove_matches(&flow, ":ñ 😀", false).unwrap(), 1);
+        let raw = fs::read_to_string(&flow).unwrap();
+        assert!(
+            raw.contains("# Header") && raw.contains("# Keep entry comment"),
+            "{raw}"
+        );
+        assert!(load(&flow).is_empty());
+
+        // 2. Block sequence as first key (3 -> 2 keeping item comments -> collapse to trigger)
+        let block = dir.path().join("block.yml");
+        fs::write(
+            &block,
+            "matches:\n  - triggers: # block note\n      - \":x\" # keep x\n      - \":y\"\n      - \":z\" # keep z\n    replace: \"xyz\"\n",
+        )
+        .unwrap();
+
+        assert_eq!(remove_matches(&block, ":y", false).unwrap(), 1);
+        let raw = fs::read_to_string(&block).unwrap();
+        assert!(
+            raw.contains("# block note") && raw.contains("# keep x") && raw.contains("# keep z"),
+            "{raw}"
+        );
+        assert_eq!(
+            load(&block)[0].triggers.as_deref(),
+            Some(&[":x".into(), ":z".into()][..])
+        );
+
+        assert_eq!(remove_matches(&block, ":x", false).unwrap(), 1);
+        let raw = fs::read_to_string(&block).unwrap();
+        assert!(
+            raw.contains("# block note")
+                && raw.contains("trigger: ':z'")
+                && !raw.contains("triggers:"),
+            "{raw}"
+        );
+        let m = load(&block);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].trigger.as_deref(), Some(":z"));
+        assert!(m[0].triggers.is_none());
+        assert_eq!(m[0].replace.as_deref(), Some("xyz"));
+
+        // 3. Single-element triggers list, duplicate occurrences, flow mapping, and trailing-EOF block sequence
+        let edge = dir.path().join("edge.yml");
+        fs::write(
+            &edge,
+            "matches:\n  - triggers: [\":only\"]\n    replace: \"one\"\n  - triggers: [\":dup2\", \":keep\", \":dup2\"]\n    replace: \"two\"\n  - triggers: [\":same\", \":same\"]\n    replace: \"three\"\n  - { triggers: [\":f1\", \":f2\"], replace: \"four\" }\n  - replace: \"five\"\n    triggers:\n      - \":last1\"\n      - \":last2\"",
+        )
+        .unwrap();
+
+        assert_eq!(remove_matches(&edge, ":only", false).unwrap(), 1);
+        assert_eq!(remove_matches(&edge, ":dup2", false).unwrap(), 1);
+        assert_eq!(remove_matches(&edge, ":same", false).unwrap(), 1);
+        assert_eq!(remove_matches(&edge, ":f1", false).unwrap(), 1);
+        assert_eq!(remove_matches(&edge, ":last1", false).unwrap(), 1);
+
+        let m = load(&edge);
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[0].trigger.as_deref(), Some(":keep"));
+        assert!(m[0].triggers.is_none());
+        assert_eq!(m[0].replace.as_deref(), Some("two"));
+        assert_eq!(m[1].trigger.as_deref(), Some(":f2"));
+        assert!(m[1].triggers.is_none());
+        assert_eq!(m[1].replace.as_deref(), Some("four"));
+        assert_eq!(m[2].trigger.as_deref(), Some(":last2"));
+        assert!(m[2].triggers.is_none());
+        assert_eq!(m[2].replace.as_deref(), Some("five"));
+
+        // 4. Unquoted #2748 flow triggers: 3 -> 2 in-place remove and 2 -> 1 collapse to quoted trigger
+        let unquoted = dir.path().join("unquoted.yml");
+        fs::write(
+            &unquoted,
+            "matches:\n  - triggers: [:-), :-D, :>]\n    replace: smile\n  - triggers: [:->,:>-]\n    replace: arrow\n",
+        )
+        .unwrap();
+        assert_eq!(remove_matches(&unquoted, ":>", false).unwrap(), 1);
+        assert_eq!(
+            load(&unquoted)[0].triggers.as_deref(),
+            Some(&[":-)".into(), ":-D".into()][..])
+        );
+        assert_eq!(remove_matches(&unquoted, ":-)", false).unwrap(), 1);
+        assert_eq!(remove_matches(&unquoted, ":->", false).unwrap(), 1);
+        let raw = fs::read_to_string(&unquoted).unwrap();
+        assert!(
+            raw.contains("trigger: ':-D'") && raw.contains("trigger: ':>-'"),
+            "{raw}"
+        );
+        let m = load(&unquoted);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].trigger.as_deref(), Some(":-D"));
+        assert!(m[0].triggers.is_none());
+        assert_eq!(m[1].trigger.as_deref(), Some(":>-"));
+        assert!(m[1].triggers.is_none());
+
+        // 5. Multi-line remaining trigger in block and flow mappings, coexisting trigger+triggers, and literal '&' in quotes/comments
+        let special = dir.path().join("special.yml");
+        fs::write(
+            &special,
+            "matches:\n  - triggers: [\":m1\", \"line1\\nline2\"]\n    replace: \"multi\"\n  - { triggers: [\":fm1\", \"a\\nb\"], replace: \"flow-multi\" }\n  - trigger: \":primary\"\n    triggers: [\":aux1\", \":aux2\"]\n    replace: \"both\"\n  - triggers: [\"&not_anchor\", \":ok\"] # comment &t\n    replace: \"amp\"\n",
+        )
+        .unwrap();
+        assert_eq!(remove_matches(&special, ":m1", false).unwrap(), 1);
+        assert_eq!(remove_matches(&special, ":fm1", false).unwrap(), 1);
+        assert_eq!(remove_matches(&special, ":aux1", false).unwrap(), 1);
+        assert_eq!(remove_matches(&special, ":ok", false).unwrap(), 1);
+        let m = load(&special);
+        assert_eq!(m.len(), 4);
+        assert_eq!(m[0].trigger.as_deref(), Some("line1\nline2"));
+        assert_eq!(m[0].replace.as_deref(), Some("multi"));
+        assert_eq!(m[1].trigger.as_deref(), Some("a\nb"));
+        assert_eq!(m[1].replace.as_deref(), Some("flow-multi"));
+        assert_eq!(m[2].trigger.as_deref(), Some(":primary"));
+        assert_eq!(m[2].triggers.as_deref(), Some(&[":aux2".into()][..]));
+        assert_eq!(m[3].trigger.as_deref(), Some("&not_anchor"));
+        assert!(m[3].triggers.is_none());
+
+        // 6. Aliased and anchored triggers fail closed without modifying file
+        for (name, src, needle) in [
+            (
+                "aliased.yml",
+                "_shared: &t [\":a\", \":b\"]\nmatches:\n  - triggers: *t\n    replace: \"hi\"\n",
+                ":a",
+            ),
+            (
+                "anchored_strip.yml",
+                "matches:\n  - triggers: &t [\":a\", \":b\", \":c\"]\n    replace: \"hi\"\nextra: *t\n",
+                ":c",
+            ),
+            (
+                "anchored_collapse.yml",
+                "matches:\n  - triggers: &t [\":a\", \":b\"]\n    replace: \"hi\"\nextra: *t\n",
+                ":b",
+            ),
+        ] {
+            let p = dir.path().join(name);
+            fs::write(&p, src).unwrap();
+            assert!(remove_matches(&p, needle, false).is_err(), "{name}");
+            assert_eq!(fs::read_to_string(&p).unwrap(), src, "{name}");
+        }
     }
 
     #[test]
