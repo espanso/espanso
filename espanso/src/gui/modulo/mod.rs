@@ -22,6 +22,7 @@ pub mod manager;
 pub mod search;
 pub mod textview;
 pub mod troubleshoot;
+pub mod welcome;
 
 /// Version of the JSON protocol between espanso and the UI process, described in
 /// docs/src/ch04-05-ui-protocol.md. Only increase it for breaking changes.
