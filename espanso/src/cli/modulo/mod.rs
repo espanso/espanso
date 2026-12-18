@@ -57,7 +57,7 @@ fn modulo_main(args: CliModuleArgs) -> i32 {
     }
 
     if let Some(matches) = cli_args.subcommand_matches("welcome") {
-        return welcome::welcome_main(matches, &paths, &icon_paths);
+        return welcome::welcome_main(matches, &icon_paths);
     }
 
     if let Some(matches) = cli_args.subcommand_matches("textview") {

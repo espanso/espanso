@@ -18,16 +18,16 @@
  */
 use std::process::Child;
 
-#[cfg(feature = "modulo")]
-pub fn show_welcome_screen() -> Option<Child> {
-    let espanso_exe_path = std::env::current_exe().expect("unable to determine executable path");
-    let mut command = std::process::Command::new(espanso_exe_path.to_string_lossy().to_string());
-    command.args(["modulo", "welcome"]);
+use log::error;
 
-    Some(command.spawn().expect("unable to show welcome screen"))
-}
+use crate::gui::modulo::welcome::{show_welcome, WelcomeRequest};
 
-#[cfg(not(feature = "modulo"))]
 pub fn show_welcome_screen() -> Option<Child> {
-    None
+    match show_welcome(&WelcomeRequest::new(false)) {
+        Ok(child) => Some(child),
+        Err(err) => {
+            error!("unable to show welcome screen: {err}");
+            None
+        }
+    }
 }

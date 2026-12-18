@@ -22,6 +22,7 @@ use std::process::Command;
 use anyhow::{bail, Result};
 use thiserror::Error;
 
+use crate::gui::modulo::welcome::{show_welcome, WelcomeRequest};
 use crate::util::set_command_flags;
 
 pub fn is_legacy_version_running() -> bool {
@@ -50,11 +51,7 @@ pub enum AddToPathError {
 }
 
 pub fn show_already_running_warning() -> Result<()> {
-    let espanso_exe_path = std::env::current_exe()?;
-    let mut command = Command::new(espanso_exe_path.to_string_lossy().to_string());
-    command.args(["modulo", "welcome", "--already-running"]);
-
-    let mut child = command.spawn()?;
+    let mut child = show_welcome(&WelcomeRequest::new(true))?;
     child.wait()?;
     Ok(())
 }

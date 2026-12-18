@@ -1,9 +1,9 @@
 # UI protocol
 
-Espanso doesn't draw its search bar, forms, text views and troubleshooting window
-in its own processes. It starts a separate **UI process** for each window, and talks to it through
-arguments, stdin and stdout. This page describes that protocol, so that other UIs
-can implement it.
+Espanso doesn't draw its search bar, forms, text views, troubleshooting and
+welcome windows in its own processes. It starts a separate **UI process** for
+each window, and talks to it through arguments, stdin and stdout. This page
+describes that protocol, so that other UIs can implement it.
 
 | Build                      | Command that espanso runs                           |
 | -------------------------- | --------------------------------------------------- |
@@ -13,7 +13,7 @@ can implement it.
 The arguments and the data are the same in both cases. The code is in
 `espanso/src/gui/modulo/`.
 
-The welcome and wizard windows are not part of this protocol yet.
+The wizard window is not part of this protocol yet.
 
 ## Rules for every window
 
@@ -232,6 +232,27 @@ open:
   ```
 
   Espanso saves it immediately. If the user doesn't change it, write nothing.
+
+## `welcome`
+
+```console
+espanso-ui welcome -j -i -
+```
+
+Shows that espanso is working, and how to try it. Espanso opens it the first time
+it starts, and when the user starts espanso while it's already running.
+
+```json
+{ "protocol_version": 1, "is_already_running": false }
+```
+
+| Field                | Type    | Description                                              |
+| -------------------- | ------- | -------------------------------------------------------- |
+| `protocol_version`   | integer | See [Versioning](#versioning)                            |
+| `is_already_running` | boolean | `true` if the user tried to start espanso, but it was already running |
+
+There is no answer. Espanso doesn't wait for the window to be closed, except when
+`is_already_running` is `true`. Exit when the window is closed.
 
 ## Changing the protocol
 
