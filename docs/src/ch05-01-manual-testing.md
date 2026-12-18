@@ -35,6 +35,12 @@ and macOS artifacts. To compile on those platforms, see
    [Dev Release](https://github.com/espanso/espanso/actions/workflows/dev-release.yml?query=branch%3Adev)
    workflow. Take note of its commit, you'll need it to report bugs.
 3. Download `Windows Artifacts` (or `Windows ARM64 Artifacts`) and extract it.
+   There are two ways to get to it, use whichever you prefer:
+   - **From the Summary page:** scroll down to the **Artifacts** section and
+     click the artifact name.
+   - **Or, from the job:** in the job list on the left, click `windows` (or
+     `windows-arm`), expand the **Upload artifacts** step, and click the
+     **Artifact download URL** link at the end of its log.
 4. Extract the `Espanso-Win-Portable-*.zip` file you'll find inside.
 5. Double click on `START_ESPANSO.bat`.
 
