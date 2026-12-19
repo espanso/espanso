@@ -17,12 +17,13 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use crate::preferences::Preferences;
 use crate::{
+    error_eprintln,
     exit_code::{
         LAUNCHER_ALREADY_RUNNING, LAUNCHER_CONFIG_DIR_POPULATION_FAILURE, LAUNCHER_SUCCESS,
     },
     lock::acquire_daemon_lock,
+    path::Paths,
 };
 use log::error;
 
@@ -46,15 +47,15 @@ pub fn new() -> CliModule {
     }
 }
 
-#[cfg(feature = "modulo")]
 fn launcher_main(args: CliModuleArgs) -> i32 {
-    use espanso_modulo::wizard::{MigrationResult, WizardHandlers, WizardOptions};
     let paths = args.paths.expect("missing paths in launcher main");
 
     // If espanso is already running, show a warning
     let lock_file = acquire_daemon_lock(&paths.runtime);
     if lock_file.is_none() {
-        util::show_already_running_warning().expect("unable to show already running warning");
+        if let Err(err) = util::show_already_running_warning() {
+            error_eprintln!("espanso is already running, but unable to show the warning: {err:?}");
+        }
         return LAUNCHER_ALREADY_RUNNING;
     }
     drop(lock_file);
@@ -62,6 +63,37 @@ fn launcher_main(args: CliModuleArgs) -> i32 {
     let paths_overrides = args
         .paths_overrides
         .expect("missing paths overrides in launcher main");
+
+    let should_launch_daemon = show_wizard_if_needed(&paths);
+
+    if let Err(err) = crate::config::populate_default_config(&paths.config) {
+        error!("Error populating the config directory: {err:?}");
+
+        // TODO: show an error message with GUI
+        return LAUNCHER_CONFIG_DIR_POPULATION_FAILURE;
+    }
+
+    if should_launch_daemon {
+        // We hide the dock icon on macOS to avoid having it around when the daemon is running
+        #[cfg(target_os = "macos")]
+        {
+            espanso_mac_utils::convert_to_background_app();
+        }
+
+        daemon::launch_daemon(&paths_overrides).expect("failed to launch daemon");
+    }
+
+    LAUNCHER_SUCCESS
+}
+
+/// Show the first-run wizard if any of its pages is needed.
+///
+/// Returns whether the daemon should be launched afterwards.
+#[cfg(feature = "modulo")]
+fn show_wizard_if_needed(paths: &Paths) -> bool {
+    use crate::preferences::Preferences;
+    use espanso_modulo::wizard::{MigrationResult, WizardHandlers, WizardOptions};
+
     let icon_paths =
         crate::icon::load_icon_paths(&paths.runtime).expect("unable to load icon paths");
 
@@ -135,7 +167,7 @@ fn launcher_main(args: CliModuleArgs) -> i32 {
     });
 
     // Only show the wizard if a panel should be displayed
-    let should_launch_daemon = if is_welcome_page_enabled
+    if is_welcome_page_enabled
         || is_move_bundle_page_enabled
         || is_auto_start_page_enabled
         || is_add_path_page_enabled
@@ -177,30 +209,14 @@ fn launcher_main(args: CliModuleArgs) -> i32 {
         })
     } else {
         true
-    };
-
-    if let Err(err) = crate::config::populate_default_config(&paths.config) {
-        error!("Error populating the config directory: {err:?}");
-
-        // TODO: show an error message with GUI
-        return LAUNCHER_CONFIG_DIR_POPULATION_FAILURE;
     }
-
-    if should_launch_daemon {
-        // We hide the dock icon on macOS to avoid having it around when the daemon is running
-        #[cfg(target_os = "macos")]
-        {
-            espanso_mac_utils::convert_to_background_app();
-        }
-
-        daemon::launch_daemon(&paths_overrides).expect("failed to launch daemon");
-    }
-
-    LAUNCHER_SUCCESS
 }
 
+/// There is no wizard without modulo yet, so launch the daemon directly.
+///
+/// The wizard preferences are left untouched, so that the wizard can still be
+/// shown once it's available.
 #[cfg(not(feature = "modulo"))]
-fn launcher_main(_: CliModuleArgs) -> i32 {
-    // TODO: handle what happens here
-    unimplemented!();
+fn show_wizard_if_needed(_: &Paths) -> bool {
+    true
 }
