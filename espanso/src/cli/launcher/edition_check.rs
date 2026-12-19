@@ -17,24 +17,26 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use crate::gui::modulo::wizard::SessionType;
 use crate::warn_eprintln;
-use espanso_modulo::wizard::DetectedOS;
 
-pub fn is_wrong_edition() -> (bool, DetectedOS) {
+/// If this edition of espanso is not for the current session, returns the type
+/// of the session.
+pub fn detect_wrong_edition() -> Option<SessionType> {
     if !cfg!(target_os = "linux") {
-        return (false, DetectedOS::Unknown);
+        return None;
     }
 
     match get_session_type().as_deref() {
-        Some("x11") if cfg!(feature = "wayland") => return (true, DetectedOS::X11),
-        Some("wayland") if !cfg!(feature = "wayland") => return (true, DetectedOS::Wayland),
+        Some("x11") if cfg!(feature = "wayland") => return Some(SessionType::X11),
+        Some("wayland") if !cfg!(feature = "wayland") => return Some(SessionType::Wayland),
         None => {
             warn_eprintln!("could not automatically determine the session type (X11/Wayland), so make sure you have the correct espanso version!");
         }
         _ => {}
     }
 
-    (false, DetectedOS::Unknown)
+    None
 }
 
 fn get_session_type() -> Option<String> {

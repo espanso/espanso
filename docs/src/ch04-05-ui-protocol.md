@@ -1,7 +1,7 @@
 # UI protocol
 
-Espanso doesn't draw its search bar, forms, text views, troubleshooting and
-welcome windows in its own processes. It starts a separate **UI process** for
+Espanso doesn't draw its search bar, forms, text views, troubleshooting, welcome
+and wizard windows in its own processes. It starts a separate **UI process** for
 each window, and talks to it through arguments, stdin and stdout. This page
 describes that protocol, so that other UIs can implement it.
 
@@ -13,12 +13,14 @@ describes that protocol, so that other UIs can implement it.
 The arguments and the data are the same in both cases. The code is in
 `espanso/src/gui/modulo/`.
 
-The wizard window is not part of this protocol yet.
+The wizard is the exception: modulo doesn't use this protocol for it, and runs it
+inside `espanso launcher`.
 
 ## Rules for every window
 
 - There is one process per window. Espanso starts it when it needs the window.
-- The input is UTF-8 on stdin. Read it until the end of the stream.
+- The input is UTF-8 on stdin. Read it until the end of the stream, except in
+  `wizard`, which reads it line by line.
 - For `search` and `form`, write **one JSON object** to stdout, in UTF-8 and
   **without a byte order mark**. Don't write anything else there, such as logs.
 - For `search` and `form`, espanso waits for the process **to exit**, not for the
@@ -253,6 +255,70 @@ it starts, and when the user starts espanso while it's already running.
 
 There is no answer. Espanso doesn't wait for the window to be closed, except when
 `is_already_running` is `true`. Exit when the window is closed.
+
+## `wizard`
+
+```console
+espanso-ui wizard -j -i -
+```
+
+Guides the user through the first run. `espanso launcher` opens it before starting
+espanso, if any of its pages is needed, and waits for it to exit.
+
+This window is a conversation. Every message is **one line** of JSON, and stdin
+stays open. Flush stdout after each line. Espanso starts with the request:
+
+```json
+{ "protocol_version": 1, "version": "2.4.1", "pages": ["welcome", "auto_start", "add_to_path"], "detected_session": null }
+```
+
+| Field              | Type             | Description                                       |
+| ------------------ | ---------------- | ------------------------------------------------- |
+| `protocol_version` | integer          | See [Versioning](#versioning)                     |
+| `version`          | string           | Version of espanso                                |
+| `pages`            | array of strings | The pages to show, in order. Skip the ones you don't know |
+| `detected_session` | string or `null` | `x11` or `wayland`, for the `wrong_edition` page  |
+
+| Page            | Description                                                        |
+| --------------- | ------------------------------------------------------------------ |
+| `welcome`       | Introduces espanso                                                 |
+| `move_bundle`   | macOS: asks the user to move Espanso.app to `/Applications`. The user can only quit |
+| `wrong_edition` | Linux: this espanso isn't for the session in `detected_session`. The user can only quit |
+| `auto_start`    | Asks if espanso should start with the system                       |
+| `add_to_path`   | Asks if the `espanso` command should be added to the `PATH`        |
+| `accessibility` | macOS: asks for the accessibility permission. Check it periodically, and continue when it's granted |
+
+The UI never does the changes itself. It sends an action, and waits for the reply
+before sending another one:
+
+```json
+{ "action": "set_auto_start", "enabled": true }
+```
+
+| Action                 | Description                                                 |
+| ---------------------- | ----------------------------------------------------------- |
+| `set_auto_start`       | Saves the choice in `enabled`, a boolean. If it's `true`, espanso will start with the system |
+| `add_to_path`          | Adds `espanso` to the `PATH`. Don't send it if the user says no |
+| `prompt_accessibility` | Opens the system dialog that asks for the permission        |
+| `check_accessibility`  | `ok` is `true` if the permission is granted                 |
+| `complete`             | The user finished the last page. It has **no reply**: exit after sending it |
+
+The reply has `ok`, and an `error` message if `ok` is `false`. If an action fails,
+let the user retry it or continue without it:
+
+```json
+{ "ok": false, "error": "service registration returned non-zero exit code" }
+```
+
+When the wizard exits:
+
+- After `complete`, espanso starts, and doesn't show the `welcome` page again.
+- Without `complete` and with exit code 0, the user closed the wizard, so espanso
+  doesn't start.
+- Without `complete` and with another exit code, the wizard failed. Espanso starts
+  anyway, and opens the wizard again the next time.
+
+Espanso doesn't log the stderr of the wizard.
 
 ## Changing the protocol
 
