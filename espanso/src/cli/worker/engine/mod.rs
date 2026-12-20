@@ -17,7 +17,7 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::thread::JoinHandle;
+use std::{sync::Arc, thread::JoinHandle};
 
 use crate::path::Paths;
 use anyhow::Result;
@@ -69,7 +69,7 @@ use crate::{
     preferences::Preferences,
 };
 
-use super::secure_input::SecureInputEvent;
+use super::{secure_input::SecureInputEvent, WorkerState};
 
 mod caches;
 pub mod dispatch;
@@ -89,6 +89,7 @@ pub fn initialize_and_spawn(
     use_evdev_backend: bool,
     start_reason: Option<String>,
     ipc_event_receiver: Receiver<EventType>,
+    worker_state: Arc<WorkerState>,
 ) -> Result<JoinHandle<ExitMode>> {
     let handle = std::thread::Builder::new()
         .name("engine thread".to_string())
@@ -267,7 +268,7 @@ pub fn initialize_and_spawn(
                 ClipboardInjectorAdapter::new(&*injector, &*clipboard, &config_manager);
             let key_injector = KeyInjectorAdapter::new(&*injector, &config_manager);
             let context_menu_adapter = ContextMenuHandlerAdapter::new(&*ui_remote);
-            let icon_adapter = IconHandlerAdapter::new(&*ui_remote);
+            let icon_adapter = IconHandlerAdapter::new(&*ui_remote, worker_state);
             let secure_input_adapter = SecureInputManagerAdapter::new();
             let text_ui_adapter = TextUIHandlerAdapter::new(&modulo_text_ui, &paths);
             let dispatcher = espanso_engine::dispatch::default(

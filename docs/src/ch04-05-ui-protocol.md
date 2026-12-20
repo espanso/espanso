@@ -320,10 +320,55 @@ When the wizard exits:
 
 Espanso doesn't log the stderr of the wizard.
 
+## Status (`espanso status --json`)
+
+```console
+espanso status --json
+espanso service status --json
+```
+
+(`-j` is also accepted.) Returns the current daemon, worker, toggle, and
+configuration state as JSON on stdout, so external UIs can query espanso without
+parsing human-readable output.
+
+```json
+{
+  "protocol_version": 1,
+  "daemon_running": true,
+  "worker_running": true,
+  "enabled": true,
+  "version": "2.4.1",
+  "is_fatal_error": false,
+  "config_errors": []
+}
+```
+
+| Field              | Type             | Description                                                |
+| ------------------ | ---------------- | ---------------------------------------------------------- |
+| `protocol_version` | integer          | See [Versioning](#versioning)                              |
+| `daemon_running`   | boolean          | `true` if the daemon process holds its lock                |
+| `worker_running`   | boolean          | `true` if the worker process holds its lock                |
+| `enabled`          | boolean or `null`| User toggle state from the worker, or `null` when no worker is reachable |
+| `secure_input`     | boolean (optional)| macOS only, present when the worker answered the status query: `true` if macOS Secure Input is active |
+| `version`          | string           | Version of espanso                                         |
+| `is_fatal_error`   | boolean          | `true` if the configuration on disk failed to load         |
+| `config_errors`    | array            | Same per-file error shape as `error_sets` in [`troubleshoot`](#troubleshoot) |
+
+- Exits with `0` when both `daemon_running` and `worker_running` are `true`,
+  even if `config_errors` is non-empty.
+- Exits with `4` (`SERVICE_NOT_RUNNING`) when either the daemon or the worker is
+  not running, while still writing the JSON object to stdout.
+- `is_fatal_error` and `config_errors` are evaluated by reading the
+  configuration on disk, so they cover startup/reload fatal errors and work even
+  when espanso is stopped. Note that on-disk config may differ from what a
+  running worker loaded (for example, when `auto_restart: false`).
+
 ## Changing the protocol
 
-1. Change the structs in `espanso/src/gui/modulo/`, and their tests.
+1. Change the structs in `espanso/src/gui/modulo/` (or `espanso/src/cli/service/status.rs`
+   for `status --json`), and their tests.
 2. Update this page in the same PR.
 3. If the change isn't just a new optional field, increase `PROTOCOL_VERSION` in
-   `espanso/src/gui/modulo/mod.rs`, and tell the maintainers of the UIs, like
+   `espanso/src/gui/modulo/mod.rs` (or `STATUS_PROTOCOL_VERSION` in
+   `espanso/src/cli/service/status.rs`), and tell the maintainers of the UIs, like
    [espanso-win](https://github.com/espanso/espanso-win).

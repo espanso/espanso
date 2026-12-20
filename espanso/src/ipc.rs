@@ -34,6 +34,16 @@ pub enum IPCEvent {
     OpenConfigFolder,
 
     RequestMatchExpansion(RequestMatchExpansionPayload),
+
+    StatusRequest,
+    StatusResponse(WorkerStatusPayload),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerStatusPayload {
+    pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure_input: Option<bool>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

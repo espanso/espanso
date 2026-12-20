@@ -24,6 +24,7 @@ use named_pipe::{ConnectingServer, PipeClient, PipeOptions};
 use serde::{de::DeserializeOwned, Serialize};
 use std::io::Write;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::{EventHandler, EventHandlerResponse, IPCClient, IPCClientError, IPCServer};
 
@@ -108,7 +109,10 @@ impl WinIPCClient {
     pub fn new(id: &str, parent_dir: &Path) -> Result<Self> {
         let pipe_name = pipe_name(id, parent_dir);
 
-        let stream = PipeClient::connect_ms(pipe_name, DEFAULT_CLIENT_TIMEOUT)?;
+        let mut stream = PipeClient::connect_ms(pipe_name, DEFAULT_CLIENT_TIMEOUT)?;
+        let timeout = Some(Duration::from_millis(u64::from(DEFAULT_CLIENT_TIMEOUT)));
+        stream.set_read_timeout(timeout);
+        stream.set_write_timeout(timeout);
         Ok(Self { stream })
     }
 }

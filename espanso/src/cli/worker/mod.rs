@@ -17,6 +17,11 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+
 use crossbeam::channel::unbounded;
 use espanso_engine::event::ExitMode;
 use log::{debug, error, info};
@@ -44,6 +49,41 @@ mod match_cache;
 mod secure_input;
 mod stats_recorder;
 mod ui;
+
+#[derive(Debug)]
+pub struct WorkerState {
+    enabled: AtomicBool,
+    #[cfg(target_os = "macos")]
+    secure_input: AtomicBool,
+}
+
+impl WorkerState {
+    pub fn new() -> Self {
+        Self {
+            enabled: AtomicBool::new(true),
+            #[cfg(target_os = "macos")]
+            secure_input: AtomicBool::new(false),
+        }
+    }
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Release);
+    }
+    #[cfg(target_os = "macos")]
+    pub fn secure_input(&self) -> Option<bool> {
+        Some(self.secure_input.load(Ordering::Acquire))
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn secure_input(&self) -> Option<bool> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    pub fn set_secure_input(&self, active: bool) {
+        self.secure_input.store(active, Ordering::Release);
+    }
+}
 
 pub fn new() -> CliModule {
     #[allow(clippy::needless_update)]
@@ -127,6 +167,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
     let (ipc_event_notify, ipc_event_receiver) = unbounded();
     let (engine_ui_event_sender, engine_ui_event_receiver) = unbounded();
     let (engine_secure_input_sender, engine_secure_input_receiver) = unbounded();
+    let worker_state = Arc::new(WorkerState::new());
 
     // Initialize the engine on another thread and start it
     let engine_handle = engine::initialize_and_spawn(
@@ -140,12 +181,18 @@ fn worker_main(args: CliModuleArgs) -> i32 {
         use_evdev_backend,
         start_reason,
         ipc_event_receiver,
+        Arc::clone(&worker_state),
     )
     .expect("unable to initialize engine");
 
     // Setup the IPC server
-    ipc::initialize_and_spawn(&paths.runtime, engine_exit_notify.clone(), ipc_event_notify)
-        .expect("unable to initialize IPC server");
+    ipc::initialize_and_spawn(
+        &paths.runtime,
+        engine_exit_notify.clone(),
+        ipc_event_notify,
+        Arc::clone(&worker_state),
+    )
+    .expect("unable to initialize IPC server");
 
     // If specified, automatically monitor the daemon status and
     // terminate the worker if the daemon terminates
@@ -156,7 +203,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
             .expect("unable to initialize daemon monitor thread");
     }
 
-    secure_input::initialize_and_spawn(engine_secure_input_sender)
+    secure_input::initialize_and_spawn(engine_secure_input_sender, worker_state)
         .expect("unable to initialize secure input watcher");
 
     eventloop

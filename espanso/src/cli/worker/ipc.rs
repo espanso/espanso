@@ -17,7 +17,7 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use anyhow::Result;
 use crossbeam::channel::Sender;
@@ -25,12 +25,15 @@ use espanso_engine::event::{external::MatchExecRequestEvent, EventType, ExitMode
 use espanso_ipc::{EventHandlerResponse, IPCServer};
 use log::{error, warn};
 
-use crate::ipc::IPCEvent;
+use crate::ipc::{IPCEvent, WorkerStatusPayload};
+
+use super::WorkerState;
 
 pub fn initialize_and_spawn(
     runtime_dir: &Path,
     exit_notify: Sender<ExitMode>,
     event_notify: Sender<EventType>,
+    worker_state: Arc<WorkerState>,
 ) -> Result<()> {
     let server = crate::ipc::create_worker_ipc_server(runtime_dir)?;
 
@@ -73,8 +76,13 @@ pub fn initialize_and_spawn(
                             args: payload.args,
                         }),
                     ),
-                    #[allow(unreachable_patterns)]
-                    unexpected_event => {
+                    IPCEvent::StatusRequest => EventHandlerResponse::Response(
+                        IPCEvent::StatusResponse(WorkerStatusPayload {
+                            enabled: worker_state.is_enabled(),
+                            secure_input: worker_state.secure_input(),
+                        }),
+                    ),
+                    unexpected_event @ IPCEvent::StatusResponse(_) => {
                         warn!(
                             "received unexpected event in worker ipc handler: {unexpected_event:?}"
                         );
