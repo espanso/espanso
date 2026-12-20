@@ -25,15 +25,15 @@ use crate::event::{
     Event, EventType, ExitMode,
 };
 
-const CONTEXT_ITEM_EXIT: u32 = 0;
-const CONTEXT_ITEM_RELOAD: u32 = 1;
-const CONTEXT_ITEM_ENABLE: u32 = 2;
-const CONTEXT_ITEM_DISABLE: u32 = 3;
+pub const CONTEXT_ITEM_EXIT: u32 = 0;
+pub const CONTEXT_ITEM_RELOAD: u32 = 1;
+pub const CONTEXT_ITEM_ENABLE: u32 = 2;
+pub const CONTEXT_ITEM_DISABLE: u32 = 3;
 const CONTEXT_ITEM_SECURE_INPUT_EXPLAIN: u32 = 4;
 const CONTEXT_ITEM_SECURE_INPUT_TRIGGER_WORKAROUND: u32 = 5;
-const CONTEXT_ITEM_OPEN_SEARCH: u32 = 6;
-const CONTEXT_ITEM_SHOW_LOGS: u32 = 7;
-const CONTEXT_ITEM_OPEN_CONFIG_FOLDER: u32 = 8;
+pub const CONTEXT_ITEM_OPEN_SEARCH: u32 = 6;
+pub const CONTEXT_ITEM_SHOW_LOGS: u32 = 7;
+pub const CONTEXT_ITEM_OPEN_CONFIG_FOLDER: u32 = 8;
 
 pub struct ContextMenuMiddleware {
     is_enabled: RefCell<bool>,

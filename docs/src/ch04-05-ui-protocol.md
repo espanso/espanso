@@ -320,6 +320,46 @@ When the wizard exits:
 
 Espanso doesn't log the stderr of the wizard.
 
+## `tray`
+
+```console
+espanso-ui tray -j -i -
+```
+
+Shows the menu of the tray icon, after a click on it. The icon itself belongs to
+espanso. Modulo doesn't have this window: builds with it show a native menu.
+
+```json
+{ "protocol_version": 1, "version": "2.4.1", "enabled": true }
+```
+
+| Field              | Type    | Description                                                |
+| ------------------ | ------- | ---------------------------------------------------------- |
+| `protocol_version` | integer | See [Versioning](#versioning)                              |
+| `version`          | string  | Version of espanso                                         |
+| `enabled`          | boolean | `false` if the user disabled espanso                       |
+
+When the user chooses something, write one line to stdout, and flush it. There is no
+reply, and there can be several actions:
+
+```json
+{ "action": "disable" }
+```
+
+| Action               | Description                                                   |
+| -------------------- | ------------------------------------------------------------- |
+| `enable`, `disable`  | Turns the expansions on or off                                |
+| `open_search`        | Opens the search bar. Close the window first, so that the previous application has the focus again |
+| `open_config_folder` | Opens the folder of the configuration                         |
+| `show_logs`          | Opens the log, in a `textview`                                |
+| `restart`            | Restarts the worker, which loads the configuration again      |
+| `exit`               | Stops espanso                                                 |
+
+- Exit with code 0 when the window loses the focus. If the user clicks the icon while
+  the window is open, espanso kills the process.
+- With another exit code, and if there were no actions, espanso shows the native menu
+  instead. This also happens if the UI doesn't know `tray`.
+
 ## Status (`espanso status --json`)
 
 ```console

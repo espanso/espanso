@@ -35,6 +35,10 @@ pub trait Processor {
 
 pub use middleware::action::{EventSequenceProvider, MatchInfoProvider};
 pub use middleware::alt_code_synthesizer::AltCodeSynthEnabledProvider;
+pub use middleware::context_menu::{
+    CONTEXT_ITEM_DISABLE, CONTEXT_ITEM_ENABLE, CONTEXT_ITEM_EXIT, CONTEXT_ITEM_OPEN_CONFIG_FOLDER,
+    CONTEXT_ITEM_OPEN_SEARCH, CONTEXT_ITEM_RELOAD, CONTEXT_ITEM_SHOW_LOGS,
+};
 pub use middleware::delay_modifiers::ModifierStatusProvider;
 pub use middleware::disable::DisableOptions;
 pub use middleware::image_resolve::PathProvider;

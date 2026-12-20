@@ -17,17 +17,32 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use espanso_ui::UIRemote;
+use std::sync::Arc;
+
+use crossbeam::channel::Sender;
+use espanso_ui::{event::UIEvent, UIRemote};
 
 use espanso_engine::dispatch::ContextMenuHandler;
 
+use crate::{cli::worker::WorkerState, gui::modulo::tray::TrayFlyout};
+
 pub struct ContextMenuHandlerAdapter<'a> {
     remote: &'a dyn UIRemote,
+    worker_state: Arc<WorkerState>,
+    flyout: TrayFlyout,
 }
 
 impl<'a> ContextMenuHandlerAdapter<'a> {
-    pub fn new(remote: &'a dyn UIRemote) -> Self {
-        Self { remote }
+    pub fn new(
+        remote: &'a dyn UIRemote,
+        worker_state: Arc<WorkerState>,
+        ui_event_sender: Sender<UIEvent>,
+    ) -> Self {
+        Self {
+            remote,
+            worker_state,
+            flyout: TrayFlyout::new(ui_event_sender),
+        }
     }
 }
 
@@ -36,6 +51,11 @@ impl ContextMenuHandler for ContextMenuHandlerAdapter<'_> {
         &self,
         items: &[espanso_engine::event::ui::MenuItem],
     ) -> anyhow::Result<()> {
+        if cfg!(not(feature = "modulo")) && self.flyout.handle_click(self.worker_state.is_enabled())
+        {
+            return Ok(());
+        }
+
         let ui_menu_items: Vec<espanso_ui::menu::MenuItem> =
             items.iter().map(convert_to_ui_menu_item).collect();
         let ui_menu = espanso_ui::menu::Menu {
