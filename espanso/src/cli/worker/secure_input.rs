@@ -73,7 +73,11 @@ fn secure_input_main(
     let mut last_secure_input_pid: Option<i64> = None;
     loop {
         let pid = espanso_mac_utils::get_secure_input_pid();
-        worker_state.set_secure_input(pid.is_some());
+        let current_app = pid.and_then(|_| espanso_mac_utils::get_secure_input_application());
+        worker_state.set_secure_input(
+            pid.is_some(),
+            current_app.as_ref().map(|(name, _)| name.clone()),
+        );
 
         if let Some(pid) = pid {
             // Some application is currently on `SecureInput`
@@ -93,9 +97,7 @@ fn secure_input_main(
             };
 
             if should_notify {
-                let secure_input_app = espanso_mac_utils::get_secure_input_application();
-
-                if let Some((app_name, app_path)) = secure_input_app {
+                if let Some((app_name, app_path)) = current_app {
                     info!("secure input has been acquired, preventing espanso from working correctly. Our guess is that this is caused by '{app_name}', but there are cases in which the detection is unreliable. Full path: {app_path}");
 
                     if let Err(error) =

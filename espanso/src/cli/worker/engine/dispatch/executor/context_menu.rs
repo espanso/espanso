@@ -51,7 +51,11 @@ impl ContextMenuHandler for ContextMenuHandlerAdapter<'_> {
         &self,
         items: &[espanso_engine::event::ui::MenuItem],
     ) -> anyhow::Result<()> {
-        if cfg!(not(feature = "modulo")) && self.flyout.handle_click(self.worker_state.is_enabled())
+        if cfg!(not(feature = "modulo"))
+            && self.flyout.handle_click(
+                self.worker_state.is_enabled(),
+                self.worker_state.secure_input_app(),
+            )
         {
             return Ok(());
         }

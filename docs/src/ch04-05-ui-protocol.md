@@ -333,11 +333,12 @@ espanso. Modulo doesn't have this window: builds with it show a native menu.
 { "protocol_version": 1, "version": "2.4.1", "enabled": true }
 ```
 
-| Field              | Type    | Description                                                |
-| ------------------ | ------- | ---------------------------------------------------------- |
-| `protocol_version` | integer | See [Versioning](#versioning)                              |
-| `version`          | string  | Version of espanso                                         |
-| `enabled`          | boolean | `false` if the user disabled espanso                       |
+| Field               | Type             | Description                                       |
+| ------------------- | ---------------- | -------------------------------------------------- |
+| `protocol_version`  | integer          | See [Versioning](#versioning)                     |
+| `version`           | string           | Version of espanso                                |
+| `enabled`           | boolean          | `false` if the user disabled espanso              |
+| `secure_input_app`  | string or absent | **Optional**, macOS only. Name of the application currently holding `SecureInput`, if any. UIs on other platforms, and older UIs, can ignore it |
 
 When the user chooses something, write one line to stdout, and flush it. There is no
 reply, and there can be several actions:
@@ -346,14 +347,16 @@ reply, and there can be several actions:
 { "action": "disable" }
 ```
 
-| Action               | Description                                                   |
-| -------------------- | ------------------------------------------------------------- |
-| `enable`, `disable`  | Turns the expansions on or off                                |
-| `open_search`        | Opens the search bar. Close the window first, so that the previous application has the focus again |
-| `open_config_folder` | Opens the folder of the configuration                         |
-| `show_logs`          | Opens the log, in a `textview`                                |
-| `restart`            | Restarts the worker, which loads the configuration again      |
-| `exit`               | Stops espanso                                                 |
+| Action                 | Description                                                   |
+| ---------------------- | ------------------------------------------------------------- |
+| `enable`, `disable`    | Turns the expansions on or off                                |
+| `open_search`          | Opens the search bar. Close the window first, so that the previous application has the focus again |
+| `open_config_folder`   | Opens the folder of the configuration                         |
+| `show_logs`            | Opens the log, in a `textview`                                |
+| `restart`              | Restarts the worker, which loads the configuration again      |
+| `exit`                 | Stops espanso                                                 |
+| `explain_secure_input` | **Optional**, macOS only. Opens the Secure Input troubleshooting page. Only sent when `secure_input_app` is present |
+| `fix_secure_input`     | **Optional**, macOS only. Runs `espanso workaround secure-input`. Only sent when `secure_input_app` is present |
 
 - Exit with code 0 when the window loses the focus. If the user clicks the icon while
   the window is open, espanso kills the process.

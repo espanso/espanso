@@ -17,6 +17,8 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#[cfg(target_os = "macos")]
+use std::sync::Mutex;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -55,6 +57,11 @@ pub struct WorkerState {
     enabled: AtomicBool,
     #[cfg(target_os = "macos")]
     secure_input: AtomicBool,
+    /// Name of the application currently holding `SecureInput`, or `None`. Only meaningful
+    /// together with `secure_input`: kept separately because an app name doesn't fit in an
+    /// `AtomicBool`.
+    #[cfg(target_os = "macos")]
+    secure_input_app: Mutex<Option<String>>,
 }
 
 impl WorkerState {
@@ -63,6 +70,8 @@ impl WorkerState {
             enabled: AtomicBool::new(true),
             #[cfg(target_os = "macos")]
             secure_input: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            secure_input_app: Mutex::new(None),
         }
     }
     pub fn is_enabled(&self) -> bool {
@@ -80,8 +89,23 @@ impl WorkerState {
         None
     }
     #[cfg(target_os = "macos")]
-    pub fn set_secure_input(&self, active: bool) {
+    pub fn secure_input_app(&self) -> Option<String> {
+        self.secure_input_app
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn secure_input_app(&self) -> Option<String> {
+        None
+    }
+    #[cfg(target_os = "macos")]
+    pub fn set_secure_input(&self, active: bool, app_name: Option<String>) {
         self.secure_input.store(active, Ordering::Release);
+        *self
+            .secure_input_app
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = app_name;
     }
 }
 
