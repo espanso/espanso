@@ -21,7 +21,7 @@ use std::{sync::Arc, thread::JoinHandle};
 
 use crate::path::Paths;
 use anyhow::Result;
-use crossbeam::channel::Receiver;
+use crossbeam::channel::{Receiver, Sender};
 use espanso_clipboard::ClipboardOptions;
 use espanso_config::{config::ConfigStore, matches::store::MatchStore};
 use espanso_detect::SourceCreationOptions;
@@ -85,6 +85,7 @@ pub fn initialize_and_spawn(
     ui_remote: Box<dyn UIRemote>,
     exit_signal: Receiver<ExitMode>,
     ui_event_receiver: Receiver<UIEvent>,
+    ui_event_sender: Sender<UIEvent>,
     secure_input_receiver: Receiver<SecureInputEvent>,
     use_evdev_backend: bool,
     start_reason: Option<String>,
@@ -267,7 +268,11 @@ pub fn initialize_and_spawn(
             let clipboard_injector =
                 ClipboardInjectorAdapter::new(&*injector, &*clipboard, &config_manager);
             let key_injector = KeyInjectorAdapter::new(&*injector, &config_manager);
-            let context_menu_adapter = ContextMenuHandlerAdapter::new(&*ui_remote);
+            let context_menu_adapter = ContextMenuHandlerAdapter::new(
+                &*ui_remote,
+                Arc::clone(&worker_state),
+                ui_event_sender,
+            );
             let icon_adapter = IconHandlerAdapter::new(&*ui_remote, worker_state);
             let secure_input_adapter = SecureInputManagerAdapter::new();
             let text_ui_adapter = TextUIHandlerAdapter::new(&modulo_text_ui, &paths);

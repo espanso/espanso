@@ -177,6 +177,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
         remote,
         engine_exit_receiver,
         engine_ui_event_receiver,
+        engine_ui_event_sender.clone(),
         engine_secure_input_receiver,
         use_evdev_backend,
         start_reason,
