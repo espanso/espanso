@@ -327,8 +327,7 @@ espanso-ui tray -j -i -
 ```
 
 Shows the menu of the tray icon, after a click on it. The icon itself belongs to
-espanso. This window is only used on Windows, and modulo doesn't have it: those builds
-show a native menu.
+espanso. Modulo doesn't have this window: builds with it show a native menu.
 
 ```json
 { "protocol_version": 1, "version": "2.4.1", "enabled": true }
