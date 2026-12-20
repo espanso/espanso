@@ -74,7 +74,10 @@ fn secure_input_main(
     loop {
         let pid = espanso_mac_utils::get_secure_input_pid();
         let current_app = pid.and_then(|_| espanso_mac_utils::get_secure_input_application());
-        worker_state.set_secure_input(pid.is_some(), current_app.as_ref().map(|(name, _)| name.clone()));
+        worker_state.set_secure_input(
+            pid.is_some(),
+            current_app.as_ref().map(|(name, _)| name.clone()),
+        );
 
         if let Some(pid) = pid {
             // Some application is currently on `SecureInput`

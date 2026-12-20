@@ -182,7 +182,12 @@ impl TrayFlyout {
         true
     }
 
-    fn open(&self, state: &mut TrayState, enabled: bool, secure_input_app: Option<String>) -> Result<()> {
+    fn open(
+        &self,
+        state: &mut TrayState,
+        enabled: bool,
+        secure_input_app: Option<String>,
+    ) -> Result<()> {
         let body = serde_json::to_string(&TrayRequest::new(enabled, secure_input_app))?;
 
         let mut command = ModuloManager::ui_command(TRAY_ARGS)?;
