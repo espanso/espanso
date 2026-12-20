@@ -26,7 +26,8 @@ use anyhow::{Context, Result};
 use crossbeam::channel::Sender;
 use espanso_engine::process::{
     CONTEXT_ITEM_DISABLE, CONTEXT_ITEM_ENABLE, CONTEXT_ITEM_EXIT, CONTEXT_ITEM_OPEN_CONFIG_FOLDER,
-    CONTEXT_ITEM_OPEN_SEARCH, CONTEXT_ITEM_RELOAD, CONTEXT_ITEM_SHOW_LOGS,
+    CONTEXT_ITEM_OPEN_SEARCH, CONTEXT_ITEM_RELOAD, CONTEXT_ITEM_SECURE_INPUT_EXPLAIN,
+    CONTEXT_ITEM_SECURE_INPUT_TRIGGER_WORKAROUND, CONTEXT_ITEM_SHOW_LOGS,
 };
 use espanso_ui::event::UIEvent;
 use log::{error, warn};
@@ -48,14 +49,19 @@ pub struct TrayRequest {
     protocol_version: u32,
     pub version: String,
     pub enabled: bool,
+    /// Name of the application currently holding macOS's `SecureInput`, or `None` if it's free.
+    /// Optional field: older UIs, and UIs on other platforms, can ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secure_input_app: Option<String>,
 }
 
 impl TrayRequest {
-    pub fn new(enabled: bool) -> Self {
+    pub fn new(enabled: bool, secure_input_app: Option<String>) -> Self {
         Self {
             protocol_version: PROTOCOL_VERSION,
             version: crate::VERSION.to_string(),
             enabled,
+            secure_input_app,
         }
     }
 }
@@ -71,6 +77,10 @@ pub enum TrayAction {
     ShowLogs,
     Restart,
     Exit,
+    /// Opens the Secure Input troubleshooting page.
+    ExplainSecureInput,
+    /// Runs `espanso workaround secure-input`.
+    FixSecureInput,
 }
 
 impl TrayAction {
@@ -84,6 +94,8 @@ impl TrayAction {
             TrayAction::ShowLogs => CONTEXT_ITEM_SHOW_LOGS,
             TrayAction::Restart => CONTEXT_ITEM_RELOAD,
             TrayAction::Exit => CONTEXT_ITEM_EXIT,
+            TrayAction::ExplainSecureInput => CONTEXT_ITEM_SECURE_INPUT_EXPLAIN,
+            TrayAction::FixSecureInput => CONTEXT_ITEM_SECURE_INPUT_TRIGGER_WORKAROUND,
         }
     }
 }
@@ -145,11 +157,11 @@ impl TrayFlyout {
     /// Handle a click on the icon, without waiting for the UI.
     ///
     /// Returns false if the native menu should be shown instead.
-    pub fn handle_click(&self, enabled: bool) -> bool {
+    pub fn handle_click(&self, enabled: bool, secure_input_app: Option<String>) -> bool {
         let mut state = lock(&self.state);
         match state.phase.click(Instant::now()) {
             ClickResult::Open => {
-                if let Err(err) = self.open(&mut state, enabled) {
+                if let Err(err) = self.open(&mut state, enabled, secure_input_app) {
                     error!("unable to open the tray flyout, using the native menu: {err:?}");
                     state.phase = Phase::Closed(None);
                     return false;
@@ -170,8 +182,8 @@ impl TrayFlyout {
         true
     }
 
-    fn open(&self, state: &mut TrayState, enabled: bool) -> Result<()> {
-        let body = serde_json::to_string(&TrayRequest::new(enabled))?;
+    fn open(&self, state: &mut TrayState, enabled: bool, secure_input_app: Option<String>) -> Result<()> {
+        let body = serde_json::to_string(&TrayRequest::new(enabled, secure_input_app))?;
 
         let mut command = ModuloManager::ui_command(TRAY_ARGS)?;
         command
@@ -265,8 +277,21 @@ mod tests {
     #[test]
     fn request_follows_the_documented_protocol() {
         assert_eq!(
-            serde_json::to_value(TrayRequest::new(true)).unwrap(),
+            serde_json::to_value(TrayRequest::new(true, None)).unwrap(),
             json!({ "protocol_version": 1, "version": crate::VERSION, "enabled": true })
+        );
+    }
+
+    #[test]
+    fn request_includes_the_secure_input_app_when_present() {
+        assert_eq!(
+            serde_json::to_value(TrayRequest::new(true, Some("1Password".to_string()))).unwrap(),
+            json!({
+                "protocol_version": 1,
+                "version": crate::VERSION,
+                "enabled": true,
+                "secure_input_app": "1Password",
+            })
         );
     }
 
@@ -280,6 +305,8 @@ mod tests {
 {"action":"show_logs"}
 {"action":"restart"}
 {"action":"exit"}
+{"action":"explain_secure_input"}
+{"action":"fix_secure_input"}
 "#;
         let (sender, receiver) = unbounded();
 
@@ -296,6 +323,8 @@ mod tests {
                 CONTEXT_ITEM_SHOW_LOGS,
                 CONTEXT_ITEM_RELOAD,
                 CONTEXT_ITEM_EXIT,
+                CONTEXT_ITEM_SECURE_INPUT_EXPLAIN,
+                CONTEXT_ITEM_SECURE_INPUT_TRIGGER_WORKAROUND,
             ]
             .map(UIEvent::ContextMenuClick)
         );
