@@ -17,8 +17,12 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::sync::Arc;
+
 use anyhow::Result;
 use crossbeam::channel::Sender;
+
+use super::WorkerState;
 
 #[allow(dead_code)]
 pub enum SecureInputEvent {
@@ -27,19 +31,26 @@ pub enum SecureInputEvent {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn initialize_and_spawn(_secure_input_send: Sender<SecureInputEvent>) -> Result<()> {
+pub fn initialize_and_spawn(
+    _secure_input_send: Sender<SecureInputEvent>,
+    _worker_state: Arc<WorkerState>,
+) -> Result<()> {
     // NOOP on Windows and Linux
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-pub fn initialize_and_spawn(secure_input_sender: Sender<SecureInputEvent>) -> Result<()> {
+pub fn initialize_and_spawn(
+    secure_input_sender: Sender<SecureInputEvent>,
+    worker_state: Arc<WorkerState>,
+) -> Result<()> {
     std::thread::Builder::new()
         .name("secure-input-monitor".to_string())
         .spawn(move || {
             // TODO: pass interval from config parameter
             secure_input_main(
                 secure_input_sender,
+                worker_state,
                 std::time::Duration::from_secs(3),
                 std::time::Duration::from_secs(1),
             );
@@ -51,6 +62,7 @@ pub fn initialize_and_spawn(secure_input_sender: Sender<SecureInputEvent>) -> Re
 #[cfg(target_os = "macos")]
 fn secure_input_main(
     secure_input_sender: Sender<SecureInputEvent>,
+    worker_state: Arc<WorkerState>,
     min_watch_interval: std::time::Duration,
     max_watch_interval: std::time::Duration,
 ) {
@@ -61,6 +73,7 @@ fn secure_input_main(
     let mut last_secure_input_pid: Option<i64> = None;
     loop {
         let pid = espanso_mac_utils::get_secure_input_pid();
+        worker_state.set_secure_input(pid.is_some());
 
         if let Some(pid) = pid {
             // Some application is currently on `SecureInput`

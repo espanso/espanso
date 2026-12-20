@@ -25,9 +25,12 @@ use std::{
     io::Write,
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
+    time::Duration,
 };
 
 use crate::{EventHandler, IPCClient, IPCServer};
+
+const DEFAULT_CLIENT_TIMEOUT: Duration = Duration::from_millis(2000);
 
 pub struct UnixIPCServer {
     listener: UnixListener,
@@ -109,6 +112,8 @@ impl UnixIPCClient {
     pub fn new(id: &str, parent_dir: &Path) -> Result<Self> {
         let socket_path = parent_dir.join(format!("{id}.sock"));
         let stream = UnixStream::connect(socket_path)?;
+        stream.set_read_timeout(Some(DEFAULT_CLIENT_TIMEOUT))?;
+        stream.set_write_timeout(Some(DEFAULT_CLIENT_TIMEOUT))?;
 
         Ok(Self { stream })
     }

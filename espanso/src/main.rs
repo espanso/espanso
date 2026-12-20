@@ -339,7 +339,17 @@ For example, specifying 'email' is equivalent to 'match/email.yml'."#))
         ))
         .subcommand(SubCommand::with_name("stop").about("Stop espanso service"))
         .subcommand(
-        SubCommand::with_name("status").about("Check if the espanso daemon is running or not."))
+            SubCommand::with_name("status")
+                .about("Check if the espanso daemon is running or not.")
+                .arg(
+                    Arg::with_name("json")
+                        .short('j')
+                        .long("json")
+                        .help("Output status in JSON format")
+                        .required(false)
+                        .takes_value(false),
+                ),
+        )
         .about("A collection of commands to manage the Espanso service (for example, enabling auto-start on system boot)."),
     )
     .subcommand(SubCommand::with_name("match")
@@ -869,5 +879,16 @@ mod tests {
         let args = vec!["espanso".to_string(), "-v".to_string(), "start".to_string()];
         let result = preprocess_aliases(args);
         assert_eq!(result, vec!["espanso", "-v", "service", "start"]);
+    }
+
+    #[test]
+    fn test_preprocess_aliases_service_status_with_json_flag() {
+        let args = vec![
+            "espanso".to_string(),
+            "status".to_string(),
+            "--json".to_string(),
+        ];
+        let result = preprocess_aliases(args);
+        assert_eq!(result, vec!["espanso", "service", "status", "--json"]);
     }
 }

@@ -17,28 +17,37 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::sync::Arc;
+
 use espanso_ui::{icons::TrayIcon, UIRemote};
 
 use espanso_engine::{dispatch::IconHandler, event::ui::IconStatus};
 
+use crate::cli::worker::WorkerState;
+
 pub struct IconHandlerAdapter<'a> {
     remote: &'a dyn UIRemote,
+    worker_state: Arc<WorkerState>,
 }
 
 impl<'a> IconHandlerAdapter<'a> {
-    pub fn new(remote: &'a dyn UIRemote) -> Self {
-        Self { remote }
+    pub fn new(remote: &'a dyn UIRemote, worker_state: Arc<WorkerState>) -> Self {
+        Self {
+            remote,
+            worker_state,
+        }
     }
 }
 
 impl IconHandler for IconHandlerAdapter<'_> {
     fn update_icon(&self, status: &IconStatus) -> anyhow::Result<()> {
-        let icon = match status {
-            IconStatus::Enabled => TrayIcon::Normal,
-            IconStatus::Disabled => TrayIcon::Disabled,
-            IconStatus::SecureInputDisabled => TrayIcon::SystemDisabled,
+        let (is_enabled, icon) = match status {
+            IconStatus::Enabled => (true, TrayIcon::Normal),
+            IconStatus::Disabled => (false, TrayIcon::Disabled),
+            IconStatus::SecureInputDisabled => (true, TrayIcon::SystemDisabled),
         };
 
+        self.worker_state.set_enabled(is_enabled);
         self.remote.update_tray_icon(icon);
 
         Ok(())
