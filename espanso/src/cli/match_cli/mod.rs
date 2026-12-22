@@ -39,9 +39,14 @@ fn match_main(args: CliModuleArgs) -> i32 {
     let paths = args.paths.expect("missing paths");
 
     let result = if let Some(sub) = cli_args.subcommand_matches("list") {
-        crate::config::load_config(&paths.config)
-            .and_then(|cfg| list::list_main(sub, cfg.config_store, cfg.match_store))
-            .map_err(|err| format!("unable to list matches: {err:?}"))
+        if sub.is_present("file") {
+            list::list_file_main(sub, &paths)
+                .map_err(|err| format!("unable to list matches: {err:?}"))
+        } else {
+            crate::config::load_config(&paths.config)
+                .and_then(|cfg| list::list_main(sub, cfg.config_store, cfg.match_store))
+                .map_err(|err| format!("unable to list matches: {err:?}"))
+        }
     } else if let Some(sub) = cli_args.subcommand_matches("exec") {
         exec::exec_main(sub, &paths).map_err(|err| format!("unable to exec match: {err:?}"))
     } else if let Some(sub) = cli_args.subcommand_matches("add") {

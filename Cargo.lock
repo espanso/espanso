@@ -1000,6 +1000,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_norway",
+ "sha2",
  "tempdir",
  "tempfile",
  "thiserror 1.0.56",
