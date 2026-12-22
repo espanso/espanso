@@ -23,6 +23,8 @@ use anyhow::{ensure, Context, Result};
 use clap::{App, Arg, ArgMatches, SubCommand};
 use espanso_config::edit::{add_match, remove_matches, NewMatch};
 
+use crate::path::Paths;
+
 fn flag(name: &'static str, short: Option<char>, help: &'static str) -> Arg<'static> {
     let arg = Arg::with_name(name).long(name).help(help);
     if let Some(ch) = short {
@@ -83,8 +85,8 @@ pub(crate) fn remove_subcommand() -> App<'static> {
         ))
 }
 
-pub fn add_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
-    let target = resolve_match_file(config_dir, cli_args.value_of("file"))?;
+pub fn add_main(cli_args: &ArgMatches, paths: &Paths) -> Result<()> {
+    let (target, _) = resolve_match_file(paths, cli_args.value_of("file"), false)?;
     let entry = NewMatch {
         label: cli_args.value_of("label").map(ToString::to_string),
         triggers: cli_args
@@ -103,11 +105,11 @@ pub fn add_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn remove_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
+pub fn remove_main(cli_args: &ArgMatches, paths: &Paths) -> Result<()> {
     let needle = cli_args
         .value_of("trigger")
         .context("--trigger is required")?;
-    let target = resolve_match_file(config_dir, cli_args.value_of("file"))?;
+    let (target, _) = resolve_match_file(paths, cli_args.value_of("file"), false)?;
     let removed = remove_matches(&target, needle, cli_args.is_present("all"))?;
     println!(
         "Removed '{needle}' from {removed} match entry(ies) in {}",
@@ -116,33 +118,182 @@ pub fn remove_main(cli_args: &ArgMatches, config_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn resolve_match_file(config_dir: &Path, target: Option<&str>) -> Result<PathBuf> {
-    let match_dir = config_dir.join("match");
-    let Some(raw) = target else {
-        return Ok(match_dir.join("base.yml"));
-    };
-    let rel = Path::new(raw.trim());
-    let is_safe = !raw.trim().is_empty()
-        && raw.trim() != "default"
-        && rel.components().all(|c| matches!(c, Component::Normal(_)));
-    ensure!(
-        is_safe,
-        "invalid match file '{raw}': must stay inside match/"
-    );
+pub(crate) fn resolve_match_file(
+    paths: &Paths,
+    target: Option<&str>,
+    allow_readonly: bool,
+) -> Result<(PathBuf, bool)> {
+    let match_dir = normalize_dir(&paths.config.join("match"));
+    let default_pkg_dir = match_dir.join("packages");
+    let pkg_dir = normalize_dir(&paths.packages);
 
-    let stripped = rel.strip_prefix("match").unwrap_or(rel);
+    let (raw_label, path) = match target {
+        None => ("base.yml", match_dir.join("base.yml")),
+        Some(raw) => {
+            let trimmed = raw.trim();
+            ensure!(
+                !trimmed.is_empty()
+                    && trimmed != "default"
+                    && !trimmed.ends_with('/')
+                    && !trimmed.ends_with('\\'),
+                "invalid match file '{}': must stay inside match/",
+                raw
+            );
+
+            let candidate = Path::new(trimmed);
+            let path = if candidate.is_absolute() {
+                ensure!(
+                    !candidate
+                        .components()
+                        .any(|c| matches!(c, Component::ParentDir)),
+                    "invalid match file '{}': must stay inside match/",
+                    raw
+                );
+                let abs = normalize_dir(candidate);
+                let in_match = is_strictly_inside(&abs, &abs_base(&match_dir)?);
+                let in_pkg = is_apparent_in_packages(&abs, &default_pkg_dir, &pkg_dir)?;
+                ensure!(
+                    in_match || in_pkg,
+                    "invalid match file '{}': must stay inside match/",
+                    raw
+                );
+                ensure!(
+                    has_yaml_ext(&abs),
+                    "invalid match file '{}': must have a .yml or .yaml extension",
+                    raw
+                );
+                abs
+            } else {
+                ensure!(
+                    candidate
+                        .components()
+                        .all(|c| matches!(c, Component::Normal(_))),
+                    "invalid match file '{}': must stay inside match/",
+                    raw
+                );
+                let stripped = candidate.strip_prefix("match").unwrap_or(candidate);
+                ensure!(
+                    !stripped.as_os_str().is_empty() && !stripped.starts_with("config"),
+                    "invalid match file '{}': must stay inside match/",
+                    raw
+                );
+                if has_yaml_ext(stripped) {
+                    match_dir.join(stripped)
+                } else {
+                    match_dir.join(format!("{}.yml", stripped.display()))
+                }
+            };
+            (raw, path)
+        }
+    };
+
+    let readonly = is_apparent_in_packages(&path, &default_pkg_dir, &pkg_dir)?
+        || is_canonical_in_packages(&path, &default_pkg_dir, &pkg_dir);
     ensure!(
-        !stripped.as_os_str().is_empty() && !stripped.starts_with("config"),
-        "invalid match file '{raw}': must stay inside match/"
+        allow_readonly || !readonly,
+        "cannot modify read-only package match file '{}'",
+        raw_label
     );
-    let has_ext = stripped
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml"));
-    Ok(if has_ext {
-        match_dir.join(stripped)
+    Ok((path, readonly))
+}
+
+fn has_yaml_ext(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml"))
+}
+
+fn normalize_dir(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            Component::ParentDir
+                if !out.as_os_str().is_empty()
+                    && !matches!(out.components().next_back(), Some(Component::ParentDir)) => {}
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+fn abs_base(path: &Path) -> Result<PathBuf> {
+    Ok(if path.is_absolute() {
+        path.to_path_buf()
     } else {
-        match_dir.join(format!("{}.yml", stripped.display()))
+        normalize_dir(&std::env::current_dir()?.join(path))
     })
+}
+
+fn is_apparent_in_packages(path: &Path, default_pkg_dir: &Path, pkg_dir: &Path) -> Result<bool> {
+    let check = |dir: &Path| -> Result<bool> {
+        if path.is_absolute() == dir.is_absolute() {
+            Ok(is_strictly_inside(path, dir))
+        } else {
+            Ok(is_strictly_inside(&abs_base(path)?, &abs_base(dir)?))
+        }
+    };
+    Ok(check(default_pkg_dir)? || check(pkg_dir)?)
+}
+
+fn canonical_nearest(path: &Path) -> Option<PathBuf> {
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        if let Ok(mut canon) = std::fs::canonicalize(cur) {
+            for part in tail.into_iter().rev() {
+                canon.push(part);
+            }
+            return Some(canon);
+        }
+        tail.push(cur.file_name()?.to_os_string());
+        cur = cur.parent()?;
+    }
+}
+
+fn is_canonical_in_packages(path: &Path, default_pkg_dir: &Path, pkg_dir: &Path) -> bool {
+    let Some(canon_target) = canonical_nearest(path) else {
+        return false;
+    };
+    [default_pkg_dir, pkg_dir].into_iter().any(|dir| {
+        std::fs::canonicalize(dir).is_ok_and(|cd| is_strictly_inside(&canon_target, &cd))
+    })
+}
+
+fn component_eq(a: Component<'_>, b: Component<'_>) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::Prefix;
+        match (a, b) {
+            (Component::Prefix(pa), Component::Prefix(pb)) => match (pa.kind(), pb.kind()) {
+                (
+                    Prefix::Disk(da) | Prefix::VerbatimDisk(da),
+                    Prefix::Disk(db) | Prefix::VerbatimDisk(db),
+                ) => da.eq_ignore_ascii_case(&db),
+                _ => pa.as_os_str().eq_ignore_ascii_case(pb.as_os_str()),
+            },
+            _ => a.as_os_str().eq_ignore_ascii_case(b.as_os_str()),
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        a == b
+    }
+}
+
+fn is_strictly_inside(path: &Path, dir: &Path) -> bool {
+    let mut p = path.components();
+    dir.components()
+        .all(|dc| p.next().is_some_and(|pc| component_eq(pc, dc)))
+        && p.next().is_some()
 }
 
 #[cfg(test)]
@@ -150,12 +301,22 @@ mod tests {
     use super::*;
     use tempdir::TempDir;
 
+    fn test_paths(dir: &Path) -> Paths {
+        Paths {
+            config: dir.to_path_buf(),
+            runtime: dir.join("runtime"),
+            packages: dir.join("match").join("packages"),
+            is_portable_mode: false,
+        }
+    }
+
     #[test]
     fn cli_add_remove_and_validation() {
         let dir = TempDir::new("cli_match_edit").unwrap();
+        let paths = test_paths(dir.path());
         let args = "add -t :ty -t :thanks -r hello -w --propagate-case -l Thanks -f custom";
         let add = add_subcommand().get_matches_from(args.split_whitespace());
-        add_main(&add, dir.path()).unwrap();
+        add_main(&add, &paths).unwrap();
 
         let file = dir.path().join("match").join("custom.yml");
         let text = std::fs::read_to_string(&file).unwrap();
@@ -172,11 +333,11 @@ mod tests {
 
         let dup =
             add_subcommand().get_matches_from(["add", "-t", ":ty", "-r", "again", "-f", "custom"]);
-        assert!(add_main(&dup, dir.path()).is_err());
+        assert!(add_main(&dup, &paths).is_err());
 
         let forced = add_subcommand()
             .get_matches_from(["add", "-t", ":ty", "-r", "again", "-f", "custom", "--force"]);
-        add_main(&forced, dir.path()).unwrap();
+        add_main(&forced, &paths).unwrap();
         let text_forced = std::fs::read_to_string(&file).unwrap();
         assert!(
             text_forced.contains("hello") && text_forced.contains("again"),
@@ -191,7 +352,7 @@ mod tests {
             "custom.yml",
             "--all",
         ]);
-        remove_main(&rem, dir.path()).unwrap();
+        remove_main(&rem, &paths).unwrap();
         let after = std::fs::read_to_string(&file).unwrap();
         assert!(
             !after.contains(":ty")
@@ -203,7 +364,7 @@ mod tests {
 
         let rem_last =
             remove_subcommand().get_matches_from(["remove", "-t", ":thanks", "-f", "custom.yml"]);
-        remove_main(&rem_last, dir.path()).unwrap();
+        remove_main(&rem_last, &paths).unwrap();
         let after_last = std::fs::read_to_string(&file).unwrap();
         assert!(
             !after_last.contains(":thanks") && !after_last.contains("hello"),
@@ -212,14 +373,83 @@ mod tests {
 
         let both =
             add_subcommand().get_matches_from(["add", "-t", ":a", "--regex", "b", "-r", "c"]);
-        assert!(add_main(&both, dir.path()).is_err());
-        for bad in "default config/default.yml match/ ../escape.yml /etc/passwd".split_whitespace()
+        assert!(add_main(&both, &paths).is_err());
+
+        let res = |s: &str, ro| resolve_match_file(&paths, Some(s), ro);
+        for bad in "default config/default.yml match/ ../escape.yml /etc/passwd packages/p/package.yml match/packages/p/package.yml"
+            .split_whitespace()
         {
-            assert!(resolve_match_file(dir.path(), Some(bad)).is_err(), "{bad}");
+            assert!(res(bad, false).is_err(), "{bad}");
         }
         assert_eq!(
-            resolve_match_file(dir.path(), Some("match/sub.yml")).unwrap(),
-            dir.path().join("match").join("sub.yml")
+            res("match/sub.yml", false).unwrap(),
+            (dir.path().join("match/sub.yml"), false)
         );
+
+        let abs_ok = dir.path().join("match/sub/notes.yaml");
+        assert_eq!(
+            res(abs_ok.to_str().unwrap(), false).unwrap(),
+            (abs_ok, false)
+        );
+
+        let abs_pkg = paths.packages.join("demo/package.yml");
+        assert!(res(abs_pkg.to_str().unwrap(), false).is_err());
+        assert_eq!(
+            res(abs_pkg.to_str().unwrap(), true).unwrap(),
+            (abs_pkg, true)
+        );
+
+        for bad_abs in [
+            dir.path().join("config/default.yml"),
+            dir.path().join("match/readme.txt"),
+            dir.path().join("match/../config/default.yml"),
+        ] {
+            assert!(
+                res(bad_abs.to_str().unwrap(), true).is_err(),
+                "{}",
+                bad_abs.display()
+            );
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            assert!(res("Packages/demo/package.yml", false).is_err());
+            assert!(res("Packages/demo/package.yml", true).unwrap().1);
+        }
+
+        #[cfg(unix)]
+        {
+            // Symlink inside match/ (explicit or default base.yml) into packages/ is read-only
+            let pkg_file = paths.packages.join("demo/package.yml");
+            std::fs::create_dir_all(pkg_file.parent().unwrap()).unwrap();
+            std::fs::write(&pkg_file, "matches: []\n").unwrap();
+            let alias = dir.path().join("match/alias.yml");
+            std::os::unix::fs::symlink(&pkg_file, &alias).unwrap();
+            assert!(res("alias.yml", false).is_err());
+            assert!(res("alias.yml", true).unwrap().1);
+            let default_link = dir.path().join("match/base.yml");
+            std::os::unix::fs::symlink(&pkg_file, &default_link).unwrap();
+            assert!(resolve_match_file(&paths, None, false).is_err());
+            assert!(resolve_match_file(&paths, None, true).unwrap().1);
+
+            let ext = TempDir::new("cli_match_symlink_target").unwrap();
+            let synced = ext.path().join("synced");
+            std::fs::create_dir_all(&synced).unwrap();
+            let cfg = TempDir::new("cli_match_symlink_cfg").unwrap();
+            let link_match = cfg.path().join("match");
+            std::os::unix::fs::symlink(&synced, &link_match).unwrap();
+            let link_paths = test_paths(cfg.path());
+            let apparent = link_match.join("base.yml");
+            assert_eq!(
+                resolve_match_file(&link_paths, Some(apparent.to_str().unwrap()), false).unwrap(),
+                (apparent, false)
+            );
+            assert!(resolve_match_file(
+                &link_paths,
+                Some(synced.join("base.yml").to_str().unwrap()),
+                true
+            )
+            .is_err());
+        }
     }
 }
