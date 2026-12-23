@@ -45,10 +45,9 @@ fn match_main(args: CliModuleArgs) -> i32 {
     } else if let Some(sub) = cli_args.subcommand_matches("exec") {
         exec::exec_main(sub, &paths).map_err(|err| format!("unable to exec match: {err:?}"))
     } else if let Some(sub) = cli_args.subcommand_matches("add") {
-        edit::add_main(sub, &paths.config).map_err(|err| format!("unable to add match: {err:?}"))
+        edit::add_main(sub, &paths).map_err(|err| format!("unable to add match: {err:?}"))
     } else if let Some(sub) = cli_args.subcommand_matches("remove") {
-        edit::remove_main(sub, &paths.config)
-            .map_err(|err| format!("unable to remove match: {err:?}"))
+        edit::remove_main(sub, &paths).map_err(|err| format!("unable to remove match: {err:?}"))
     } else {
         Err("Invalid use, please run 'espanso match --help' to get more information.".to_string())
     };
