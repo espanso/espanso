@@ -33,6 +33,8 @@ pub fn patch() -> PatchDefinition {
                 name,
                 Patches {
                     paste_shortcut: Some(Some("CTRL+SHIFT+V".to_string())),
+                    // kitty ignores the modifier state of XSendEvent key events
+                    disable_x11_fast_inject: Some(true),
                     ..Default::default()
                 },
             ))
