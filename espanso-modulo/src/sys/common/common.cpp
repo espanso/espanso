@@ -71,7 +71,7 @@ void Activate(wxFrame *frame) {
 
 #endif
 #ifdef __WXOSX__
-    ActivateApp();
+    ActivateWindow((NSWindow *)frame->MacGetTopLevelWindowRef());
 #endif
 }
 

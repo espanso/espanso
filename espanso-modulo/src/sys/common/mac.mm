@@ -23,6 +23,18 @@ void ActivateApp() {
     [[NSRunningApplication currentApplication] activateWithOptions:(NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps)];
 }
 
+void ActivateWindow(NSWindow * window) {
+    // A non-activating panel takes keyboard focus without deactivating the
+    // frontmost app, e.g. Finder keeps its rename field open.
+    if ([window isKindOfClass:[NSPanel class]]) {
+        window.styleMask |= NSWindowStyleMaskNonactivatingPanel;
+        window.hidesOnDeactivate = NO;
+        [window makeKeyAndOrderFront:nil];
+    } else {
+        ActivateApp();
+    }
+}
+
 void SetWindowStyles(NSWindow * window) {
     window.titleVisibility = NSWindowTitleHidden;
 	window.styleMask &= ~NSWindowStyleMaskTitled;
