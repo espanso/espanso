@@ -73,8 +73,11 @@ void * detect_initialize(EventCallback callback, InitializeOptions options) {
           inputEvent.status = (event.type == NSEventTypeKeyDown) ? INPUT_STATUS_PRESSED : INPUT_STATUS_RELEASED;
           inputEvent.key_code = event.keyCode;
 
+          // UTF8String is NULL when the event has no characters or they can't be encoded (e.g. a lone surrogate)
           const char *chars = [event.characters UTF8String];
-          strncpy(inputEvent.buffer, chars, 23);  // always preserves NUL terminator at inputEvent.buffer[23]
+          if (chars != NULL) {
+            strncpy(inputEvent.buffer, chars, 23);  // always preserves NUL terminator at inputEvent.buffer[23]
+          }
           inputEvent.buffer_len = strlen(inputEvent.buffer);  // measure length in bytes, not in Unicode characters/codepoints
 
           // We also send the modifier key status to "correct" missing modifier release events
