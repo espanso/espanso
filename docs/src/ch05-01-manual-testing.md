@@ -104,6 +104,9 @@ Take this as a shopping-list, not exhaustive:
 
 In linux:
 - [ ] `espanso service start` doesn't crash
-- [ ] On KDE Wayland with `kdotool` available, ordinary typing reaches a
+- [ ] On KDE Wayland, ordinary typing reaches a
       focused app without stalling when no match is triggered. If
       `emulate_alt_codes` is enabled, an Alt-numpad sequence still expands.
+- [ ] App-specific configs match active windows on KDE Wayland, wlroots
+      compositors (including after a compositor restart), and GNOME Wayland
+      (with the Focused Window D-Bus or Window Calls extension).

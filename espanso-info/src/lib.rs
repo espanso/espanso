@@ -66,65 +66,44 @@ pub fn get_provider() -> Result<Box<dyn AppInfoProvider>> {
 
 #[cfg(target_os = "linux")]
 #[cfg(feature = "wayland")]
-#[allow(clippy::match_str_case_mismatch)]
+fn is_niri_desktop(value: &str) -> bool {
+    value
+        .split(':')
+        .any(|part| part.eq_ignore_ascii_case("niri"))
+}
+
+#[cfg(target_os = "linux")]
+#[cfg(feature = "wayland")]
 pub fn get_provider() -> Result<Box<dyn AppInfoProvider>> {
     use std::env;
-    use std::process::Command;
 
-    let session_desktop = env::var("XDG_SESSION_DESKTOP")
-        .unwrap_or_default()
-        .to_lowercase();
-    let current_desktop = env::var("XDG_CURRENT_DESKTOP")
-        .unwrap_or_default()
-        .to_lowercase();
+    let session_desktop = env::var("XDG_SESSION_DESKTOP").unwrap_or_default();
+    let current_desktop = env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
 
     for value in [&session_desktop, &current_desktop] {
-        match value.as_str() {
-            "niri" => {
-                info!("using WaylandNiriAppInfoProvider");
-                return Ok(Box::new(wayland::WaylandNiriAppInfoProvider::new()));
-            }
-            "kde" => {
-                if Command::new("kdotool")
-                    .arg("getactivewindow")
-                    .arg("getwindowclassname")
-                    .output()
-                    .is_ok()
-                {
-                    info!("using WaylandKDEAppInfoProvider");
-                    return Ok(Box::new(wayland::WaylandKDEAppInfoProvider::new()));
-                }
-                info!("kdotool missing or not available for the current wayland DE.");
-            }
-            "sway" | "hyprland" | "labwc" | "wayfire" | "budgie" => {
-                if Command::new("wlrctl")
-                    .arg("toplevel")
-                    .arg("list")
-                    .output()
-                    .is_ok()
-                {
-                    info!("using WaylandWlrootsAppInfoProvider");
-                    return Ok(Box::new(wayland::WaylandWlrootsAppInfoProvider::new()));
-                }
-                info!("wlrctl missing or not available for the current wayland DE.");
-            }
-            _ => {}
+        if is_niri_desktop(value) {
+            info!("using WaylandNiriAppInfoProvider");
+            return Ok(Box::new(wayland::WaylandNiriAppInfoProvider::new()));
         }
     }
 
-    // Fallback: try wlrctl for unknown wlroots-based compositors
-    if Command::new("wlrctl")
-        .arg("toplevel")
-        .arg("list")
-        .output()
-        .is_ok()
-    {
-        info!("using WaylandWlrootsAppInfoProvider (detected via wlrctl availability)");
-        return Ok(Box::new(wayland::WaylandWlrootsAppInfoProvider::new()));
-    }
+    info!("using WaylandWininfoAppInfoProvider");
+    Ok(Box::new(wayland::WaylandWininfoAppInfoProvider::new()))
+}
 
-    info!("no appropriate WaylandAppInfoProvider found for current DE/WM");
-    Ok(Box::new(wayland::WaylandEmptyAppInfoProvider::new()))
+#[cfg(all(test, target_os = "linux", feature = "wayland"))]
+mod tests {
+    use super::is_niri_desktop;
+
+    #[test]
+    fn detects_niri_desktop() {
+        assert!(is_niri_desktop("niri"));
+        assert!(is_niri_desktop("Niri"));
+        assert!(is_niri_desktop("foo:niri:bar"));
+        assert!(!is_niri_desktop("KDE"));
+        assert!(!is_niri_desktop("GNOME"));
+        assert!(!is_niri_desktop(""));
+    }
 }
 
 #[cfg(target_os = "windows")]
