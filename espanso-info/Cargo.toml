@@ -7,7 +7,7 @@ build = "build.rs"
 
 [features]
 # If the wayland feature is enabled, all X11 dependencies will be dropped
-wayland = []
+wayland = ["dep:wininfo"]
 
 [dependencies]
 log.workspace = true
@@ -16,6 +16,9 @@ espanso-package = { path = "../espanso-package" }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wininfo = { version = "0.4.2", default-features = false, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 widestring.workspace = true

@@ -17,14 +17,26 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::fs;
+use std::process::Command;
+use std::sync::Mutex;
+
+use log::{info, warn};
+use wininfo::Wininfo;
+
 use crate::{AppInfo, AppInfoProvider};
 
-use std::process::Command;
+struct WininfoState {
+    wininfo: Wininfo,
+    logged_backend: bool,
+    warned_unavailable: bool,
+}
 
-pub(crate) struct WaylandEmptyAppInfoProvider {}
-pub(crate) struct WaylandKDEAppInfoProvider {}
+pub(crate) struct WaylandWininfoAppInfoProvider {
+    state: Mutex<WininfoState>,
+}
+
 pub(crate) struct WaylandNiriAppInfoProvider {}
-pub(crate) struct WaylandWlrootsAppInfoProvider {}
 
 fn empty_app_info() -> AppInfo {
     AppInfo {
@@ -34,125 +46,65 @@ fn empty_app_info() -> AppInfo {
     }
 }
 
-// for unsupported DEs/WMs
-impl WaylandEmptyAppInfoProvider {
+fn non_empty(value: String) -> Option<String> {
+    (!value.is_empty()).then_some(value)
+}
+
+fn resolve_class(wm_class: Option<String>, app_id: String) -> Option<String> {
+    wm_class
+        .filter(|value| !value.is_empty())
+        .or_else(|| non_empty(app_id))
+}
+
+fn resolve_exec(pid: u32) -> Option<String> {
+    fs::read_link(format!("/proc/{pid}/exe"))
+        .ok()
+        .map(|path| path.to_string_lossy().into_owned())
+        .filter(|path| !path.is_empty())
+}
+
+// for KDE, wlroots compositors, and GNOME via wininfo
+impl WaylandWininfoAppInfoProvider {
     pub fn new() -> Self {
-        Self {}
+        Self {
+            state: Mutex::new(WininfoState {
+                wininfo: Wininfo::new(),
+                logged_backend: false,
+                warned_unavailable: false,
+            }),
+        }
     }
 }
 
-impl AppInfoProvider for WaylandEmptyAppInfoProvider {
+impl AppInfoProvider for WaylandWininfoAppInfoProvider {
     fn get_info(&self) -> AppInfo {
-        empty_app_info()
-    }
-}
-
-// for KDE with kdotool
-impl WaylandKDEAppInfoProvider {
-    pub fn new() -> Self {
-        Self {}
-    }
-}
-
-impl AppInfoProvider for WaylandKDEAppInfoProvider {
-    fn get_info(&self) -> AppInfo {
-        let class = if let Ok(out) = Command::new("kdotool")
-            .arg("getactivewindow")
-            .arg("getwindowclassname")
-            .output()
-        {
-            let mut __stdout = out.stdout;
-            if !__stdout.is_empty() {
-                __stdout.pop();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(window) = state.wininfo.active() else {
+            if !state.logged_backend && !state.warned_unavailable {
+                warn!(
+                    "wininfo could not detect the active Wayland window; on GNOME install the Focused Window D-Bus or Window Calls extension"
+                );
+                state.warned_unavailable = true;
             }
-            let class_ = String::from_utf8(__stdout).expect("Error decoding from utf8");
-            Some(class_)
-        } else {
-            // kdotool is checked once in the startup of main.rs
-            // we do not need to log it here again
             return empty_app_info();
         };
 
-        let title = match Command::new("kdotool")
-            .arg("getactivewindow")
-            .arg("getwindowname")
-            .output()
-        {
-            Ok(out) => {
-                let mut __stdout = out.stdout;
-                if !__stdout.is_empty() {
-                    __stdout.pop();
-                }
-                let title_ = String::from_utf8(__stdout).expect("Error decoding from utf8");
-                Some(title_)
-            }
-            Err(_) => None,
-        };
-
-        let exec = match Command::new("kdotool")
-            .arg("getactivewindow")
-            .arg("getwindowpid")
-            .output()
-        {
-            Ok(out) => {
-                let mut __stdout = out.stdout;
-                if !__stdout.is_empty() {
-                    __stdout.pop();
-                }
-                let pid_ = String::from_utf8(__stdout).expect("Error decoding from utf8");
-                match Command::new("readlink")
-                    .arg(format!("/proc/{pid_}/exe"))
-                    .output()
-                {
-                    Ok(out) => {
-                        let mut __stdout = out.stdout;
-                        if !__stdout.is_empty() {
-                            __stdout.pop();
-                        }
-                        let exec_ = String::from_utf8(__stdout).expect("Error decoding from utf8");
-                        Some(exec_)
-                    }
-                    Err(_) => None,
-                }
-            }
-            Err(_) => None,
-        };
-
-        AppInfo { title, exec, class }
-    }
-}
-
-// for wlroots-based compositors (sway, Hyprland, labwc, wayfire, etc.) via wlrctl
-impl WaylandWlrootsAppInfoProvider {
-    pub fn new() -> Self {
-        Self {}
-    }
-}
-
-impl AppInfoProvider for WaylandWlrootsAppInfoProvider {
-    fn get_info(&self) -> AppInfo {
-        let Ok(out) = Command::new("wlrctl")
-            .arg("toplevel")
-            .arg("list")
-            .arg("state:active")
-            .output()
-        else {
-            return empty_app_info();
-        };
-
-        let Ok(txt) = String::from_utf8(out.stdout) else {
-            return empty_app_info();
-        };
-
-        if let Some((app_id, title)) = txt.trim().split_once(": ") {
-            return AppInfo {
-                title: Some(title.to_string()),
-                exec: None,
-                class: Some(app_id.to_string()),
-            };
+        if !state.logged_backend {
+            info!(
+                "WaylandWininfoAppInfoProvider active backend: {}",
+                window.backend
+            );
+            state.logged_backend = true;
         }
 
-        empty_app_info()
+        AppInfo {
+            title: non_empty(window.title),
+            exec: window.pid.and_then(resolve_exec),
+            class: resolve_class(window.wm_class, window.app_id),
+        }
     }
 }
 
@@ -205,5 +157,43 @@ impl AppInfoProvider for WaylandNiriAppInfoProvider {
             return AppInfo { title, exec, class };
         }
         empty_app_info()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{non_empty, resolve_class, resolve_exec};
+
+    #[test]
+    fn non_empty_filters_blank_strings() {
+        assert_eq!(non_empty(String::new()), None);
+        assert_eq!(
+            non_empty("firefox".to_string()),
+            Some("firefox".to_string())
+        );
+    }
+
+    #[test]
+    fn resolve_class_prefers_wm_class_over_app_id() {
+        assert_eq!(
+            resolve_class(Some("Code".to_string()), "code".to_string()),
+            Some("Code".to_string())
+        );
+        assert_eq!(
+            resolve_class(Some(String::new()), "org.mozilla.firefox".to_string()),
+            Some("org.mozilla.firefox".to_string())
+        );
+        assert_eq!(
+            resolve_class(None, "kitty".to_string()),
+            Some("kitty".to_string())
+        );
+        assert_eq!(resolve_class(None, String::new()), None);
+    }
+
+    #[test]
+    fn resolve_exec_reads_current_process() {
+        let exec = resolve_exec(std::process::id());
+        assert!(exec.is_some());
+        assert_eq!(resolve_exec(u32::MAX), None);
     }
 }

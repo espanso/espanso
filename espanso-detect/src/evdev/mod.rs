@@ -660,7 +660,7 @@ mod tests {
     fn read_inotify_names_is_empty_without_events() {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         assert!(fd >= 0);
-        assert!(read_inotify_names(fd).is_empty());
+        assert_eq!(read_inotify_names(fd), [] as [std::string::String; 0]);
         unsafe { close(fd) };
     }
 
