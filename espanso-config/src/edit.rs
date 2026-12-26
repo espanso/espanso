@@ -17,6 +17,7 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -24,7 +25,9 @@ use std::str::FromStr;
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
-use yaml_edit::{Document, Mapping, ScalarValue, Sequence, SyntaxKind};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use yaml_edit::{AsYaml, Document, Mapping, ScalarValue, Sequence, SyntaxKind, YamlFile, YamlNode};
 
 use crate::matches::group::loader::yaml::parse::{YAMLMatch, YAMLMatchGroup};
 use crate::util::is_yaml_empty;
@@ -37,6 +40,100 @@ pub struct NewMatch {
     pub replace: String,
     pub word: bool,
     pub propagate_case: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InspectedMatch {
+    pub index: usize,
+    #[serde(flatten)]
+    pub entry: YAMLMatch,
+    pub raw_yaml: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct InspectedMatchFile {
+    pub rev: String,
+    pub matches: Vec<InspectedMatch>,
+}
+
+#[must_use]
+pub fn file_rev(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity("sha256:".len() + digest.len() * 2);
+    out.push_str("sha256:");
+    for byte in digest {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+pub fn inspect_match_file(path: &Path) -> Result<InspectedMatchFile> {
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let rev = file_rev(&bytes);
+    let raw = String::from_utf8(bytes)
+        .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
+    let body = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+
+    let parsed = YAMLMatchGroup::parse_from_str(body)
+        .with_context(|| format!("failed to parse {}", path.display()))?
+        .matches
+        .unwrap_or_default();
+    if parsed.is_empty() {
+        return Ok(InspectedMatchFile {
+            rev,
+            matches: Vec::new(),
+        });
+    }
+
+    let file = YamlFile::from_str(body).map_err(|e| anyhow!("{}: {}", path.display(), e))?;
+    let doc = file.document().context("missing YAML document")?;
+    let seq = doc
+        .get_sequence("matches")
+        .context("missing 'matches' sequence")?;
+    ensure!(seq.len() == parsed.len(), "sequence length mismatch");
+
+    let matches = parsed
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let node = seq.get(index).context("missing match entry")?;
+            let raw_yaml = extract_raw_yaml(body, &node);
+            Ok(InspectedMatch {
+                index,
+                entry,
+                raw_yaml,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    Ok(InspectedMatchFile { rev, matches })
+}
+
+fn extract_raw_yaml(body: &str, node: &YamlNode) -> String {
+    let text = node.to_string();
+    let start = node
+        .as_node()
+        .map_or(0, |n| usize::from(n.text_range().start()));
+    let line_start = body[..start].rfind('\n').map_or(0, |i| i + 1);
+    let prefix = &body[line_start..start];
+    let indent = if prefix.bytes().all(|b| matches!(b, b' ' | b'\t' | b'-')) {
+        prefix.chars().count()
+    } else {
+        0
+    };
+
+    let mut lines = text.split('\n');
+    let mut out = String::with_capacity(text.len());
+    if let Some(first) = lines.next() {
+        out.push_str(first.trim_end_matches('\r'));
+    }
+    for line in lines {
+        let line = line.trim_end_matches('\r');
+        let spaces = line.bytes().take_while(|&b| b == b' ').count();
+        out.push('\n');
+        out.push_str(&line[spaces.min(indent)..]);
+    }
+    out.strip_suffix('\n').unwrap_or(&out).to_string()
 }
 
 pub fn add_match(path: &Path, entry: &NewMatch, force: bool) -> Result<()> {
@@ -742,5 +839,92 @@ mod tests {
         assert_eq!(matches[5].replace.as_deref(), Some("line 1\n \nline 2"));
         assert_eq!(matches[6].replace.as_deref(), Some(" col1\tcol2 "));
         assert_eq!(matches[7].replace.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn inspect_match_file_returns_rev_indices_and_raw_yaml() {
+        let dir = TempDir::new("edit_inspect").unwrap();
+        let path = dir.path().join("base.yml");
+        let src = "\u{FEFF}# Header\r\nmatches:\r\n  # Before first\r\n  - trigger: \":hi\"\r\n    replace: \"hello\" # inline\r\n  # Before second\r\n  - triggers: [:-), :-D]\r\n    replace: |\r\n      line 1\r\n        indented\r\n  - { regex: \":n(?P<x>\\\\d+)\", replace: \"{{x}}\" }\r\n";
+        fs::write(&path, src).unwrap();
+
+        let inspected = inspect_match_file(&path).unwrap();
+        assert_eq!(inspected.rev, file_rev(src.as_bytes()));
+        assert!(inspected.rev.starts_with("sha256:"));
+        assert_eq!(inspected.rev.len(), "sha256:".len() + 64);
+        assert_eq!(inspected.matches.len(), 3);
+
+        assert_eq!(inspected.matches[0].index, 0);
+        assert_eq!(inspected.matches[0].entry.trigger.as_deref(), Some(":hi"));
+        assert_eq!(
+            inspected.matches[0].raw_yaml,
+            "trigger: \":hi\"\nreplace: \"hello\" # inline"
+        );
+        assert!(!inspected.matches[0].raw_yaml.contains("# Before second"));
+
+        assert_eq!(inspected.matches[1].index, 1);
+        assert_eq!(
+            inspected.matches[1].entry.triggers.as_deref(),
+            Some(&[":-)".into(), ":-D".into()][..])
+        );
+        assert_eq!(
+            inspected.matches[1].raw_yaml,
+            "triggers: [:-), :-D]\nreplace: |\n  line 1\n    indented"
+        );
+
+        assert_eq!(inspected.matches[2].index, 2);
+        assert_eq!(
+            inspected.matches[2].raw_yaml,
+            "{ regex: \":n(?P<x>\\\\d+)\", replace: \"{{x}}\" }"
+        );
+
+        // Empty / comment-only / no-matches files return rev + empty list
+        for (name, content) in [
+            ("empty.yml", ""),
+            ("comments.yml", "# just comments\n"),
+            ("imports.yml", "imports:\n  - \"_sub.yml\"\n"),
+            ("empty_seq.yml", "matches: []\n"),
+            ("null_seq.yml", "matches:\n"),
+        ] {
+            let p = dir.path().join(name);
+            fs::write(&p, content).unwrap();
+            let res = inspect_match_file(&p).unwrap();
+            assert_eq!(res.rev, file_rev(content.as_bytes()), "{name}");
+            assert!(res.matches.is_empty(), "{name}");
+        }
+
+        // Aliased matches sequence fails closed (not index-editable)
+        let aliased = dir.path().join("aliased.yml");
+        fs::write(
+            &aliased,
+            "_m: &m\n  - trigger: \":a\"\n    replace: \"b\"\nmatches: *m\n",
+        )
+        .unwrap();
+        assert!(inspect_match_file(&aliased).is_err());
+
+        // Stream-level comments, %YAML directives, |+ keep chomping, and flow matches list
+        let directive = dir.path().join("directive.yml");
+        let directive_src = "%YAML 1.2\n# stream comment\n---\nmatches:\n  - trigger: \":keep\"\n    replace: |+\n      hello\n\n\n";
+        fs::write(&directive, directive_src).unwrap();
+        let d = inspect_match_file(&directive).unwrap();
+        assert_eq!(d.rev, file_rev(directive_src.as_bytes()));
+        assert_eq!(d.matches.len(), 1);
+        assert_eq!(d.matches[0].entry.replace.as_deref(), Some("hello\n\n\n"));
+        assert_eq!(
+            d.matches[0].raw_yaml,
+            "trigger: \":keep\"\nreplace: |+\n  hello\n\n"
+        );
+
+        let flow = dir.path().join("flow.yml");
+        fs::write(
+            &flow,
+            "matches: [{ trigger: \":a\",\n    replace: \"b\" }]\n",
+        )
+        .unwrap();
+        let f = inspect_match_file(&flow).unwrap();
+        assert_eq!(
+            f.matches[0].raw_yaml,
+            "{ trigger: \":a\",\n    replace: \"b\" }"
+        );
     }
 }
