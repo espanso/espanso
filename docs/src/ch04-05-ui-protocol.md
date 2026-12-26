@@ -406,12 +406,52 @@ parsing human-readable output.
   when espanso is stopped. Note that on-disk config may differ from what a
   running worker loaded (for example, when `auto_restart: false`).
 
+## Match files (`espanso match list -f <file> --json`)
+
+```console
+espanso match list -f base.yml --json
+espanso match list -f /path/to/espanso/match/base.yml --json
+```
+
+(`-j` is also accepted.) Reads a match file under `match/` (or a read-only
+package match file) and outputs its revision token and indexed entries as JSON.
+Without `-f`, `espanso match list --json` keeps returning the flat active array.
+
+```json
+{
+  "protocol_version": 1,
+  "file": "/Users/user/Library/Application Support/espanso/match/base.yml",
+  "rev": "sha256:9f2c...",
+  "readonly": false,
+  "matches": [
+    {
+      "index": 0,
+      "trigger": ":espanso",
+      "replace": "Hi there!",
+      "raw_yaml": "trigger: \":espanso\"\nreplace: \"Hi there!\""
+    }
+  ]
+}
+```
+
+| Field              | Type    | Description                                                |
+| ------------------ | ------- | ---------------------------------------------------------- |
+| `protocol_version` | integer | See [Versioning](#versioning)                              |
+| `file`             | string  | Absolute apparent path of the resolved match file (symlinks preserved) |
+| `rev`              | string  | Algorithm-prefixed hash (`sha256:<hex>`) of the raw file bytes |
+| `readonly`         | boolean | `true` for package match files (read-only)                 |
+| `matches`          | array   | Entries in `matches:` with 0-based `index`, `raw_yaml`, and parsed YAML match fields (`label`, `trigger`, `triggers`, `regex`, `replace`, `markdown`, `html`, `form`, `form_fields`, `image_path`, `vars`, `word`, `left_word`, `right_word`, `propagate_case`, `uppercase_style`, `force_clipboard`, `force_mode`, `paragraph`, `search_terms`), omitting unset fields and empty variable `params`/`depends_on` |
+
+`-f` cannot be combined with `--class`, `--title`, or `--exec`.
+
 ## Changing the protocol
 
 1. Change the structs in `espanso/src/gui/modulo/` (or `espanso/src/cli/service/status.rs`
-   for `status --json`), and their tests.
+   for `status --json`, or `espanso/src/cli/match_cli/list.rs` for `match list -f --json`),
+   and their tests.
 2. Update this page in the same PR.
 3. If the change isn't just a new optional field, increase `PROTOCOL_VERSION` in
    `espanso/src/gui/modulo/mod.rs` (or `STATUS_PROTOCOL_VERSION` in
-   `espanso/src/cli/service/status.rs`), and tell the maintainers of the UIs, like
+   `espanso/src/cli/service/status.rs`, or `MATCH_LIST_FILE_PROTOCOL_VERSION` in
+   `espanso/src/cli/match_cli/list.rs`), and tell the maintainers of the UIs, like
    [espanso-win](https://github.com/espanso/espanso-win).

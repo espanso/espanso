@@ -221,7 +221,7 @@ fn normalize_dir(path: &Path) -> PathBuf {
     out
 }
 
-fn abs_base(path: &Path) -> Result<PathBuf> {
+pub(crate) fn abs_base(path: &Path) -> Result<PathBuf> {
     Ok(if path.is_absolute() {
         path.to_path_buf()
     } else {
