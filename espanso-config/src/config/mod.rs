@@ -172,6 +172,9 @@ pub trait Config: Send + Sync {
     /// memory consumption. It's advisable to keep this value reasonably low.
     fn max_regex_buffer_size(&self) -> usize;
 
+    /// Text after which the UI suggests the matches whose trigger starts with what is typed.
+    fn suggestion_prefix(&self) -> Option<String>;
+
     // The number of milliseconds to wait after the search bar has been closed.
     // This is useful to let the target application regain focus
     // after the search bar has been closed, otherwise the injection might
@@ -243,6 +246,7 @@ pub trait Config: Send + Sync {
         secure_input_notification: {:?}
 
         max_regex_buffer_size: {:?}
+        suggestion_prefix: {:?}
 
         x11_use_xclip_backend: {:?}
         x11_use_xdotool_backend: {:?}
@@ -282,6 +286,7 @@ pub trait Config: Send + Sync {
           self.secure_input_notification(),
 
           self.max_regex_buffer_size(),
+          self.suggestion_prefix(),
 
           self.x11_use_xclip_backend(),
           self.x11_use_xdotool_backend(),

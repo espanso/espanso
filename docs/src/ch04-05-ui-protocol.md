@@ -363,6 +363,30 @@ reply, and there can be several actions:
 - With another exit code, and if there were no actions, espanso shows the native menu
   instead. This also happens if the UI doesn't know `tray`.
 
+## `suggest`
+
+```console
+espanso-ui suggest -j -i -
+```
+
+Shows the matches whose trigger starts with what is typed after the `suggestion_prefix`
+option, such as `>gi`. The process stays open, and receives **one line** per change:
+
+```json
+{ "protocol_version": 1, "items": [{ "trigger": ":sig", "label": "Work signature" }] }
+```
+
+| Field              | Type    | Description                                                |
+| ------------------ | ------- | ---------------------------------------------------------- |
+| `protocol_version` | integer | See [Versioning](#versioning)                              |
+| `items`            | array   | At most 10 items, sorted by trigger. Each has a `trigger` and a `label`, the first line of the match description. If it's empty, hide the window |
+
+- Show the items without taking the focus: the user is typing in another application.
+- While they are shown, take Up, Down, Tab and Enter from that application (on Windows,
+  with a low-level keyboard hook): the arrows select an item, and Tab or Enter chooses it.
+- When the user chooses one, write `{ "selected": ":sig" }` in one line to stdout, and
+  flush it: espanso expands it in place of the typed text. Exit when stdin is closed.
+
 ## Status (`espanso status --json`)
 
 ```console

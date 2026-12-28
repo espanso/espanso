@@ -20,6 +20,7 @@
 pub mod form;
 pub mod manager;
 pub mod search;
+pub mod suggest;
 pub mod textview;
 pub mod tray;
 pub mod troubleshoot;

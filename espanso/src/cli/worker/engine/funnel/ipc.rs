@@ -73,5 +73,6 @@ fn is_event_type_allowed(event: &EventType) -> bool {
             | EventType::DisableRequest
             | EventType::EnableRequest
             | EventType::ToggleRequest
+            | EventType::SuggestionSelected(_)
     )
 }

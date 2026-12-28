@@ -206,6 +206,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
         use_evdev_backend,
         start_reason,
         ipc_event_receiver,
+        ipc_event_notify.clone(),
         Arc::clone(&worker_state),
     )
     .expect("unable to initialize engine");
