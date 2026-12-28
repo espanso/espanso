@@ -336,6 +336,10 @@ impl Config for ResolvedConfig {
             .unwrap_or(DEFAULT_MAX_REGEX_BUFFER_SIZE)
     }
 
+    fn suggestion_prefix(&self) -> Option<String> {
+        (self.parsed.suggestion_prefix.clone()).filter(|p| !matches!(p.as_str(), "OFF" | "off"))
+    }
+
     fn post_search_delay(&self) -> usize {
         self.parsed
             .post_search_delay
@@ -450,6 +454,7 @@ impl ResolvedConfig {
             max_form_width,
             max_form_height,
             max_regex_buffer_size,
+            suggestion_prefix,
             post_search_delay,
             win32_exclude_orphan_events,
             win32_keyboard_layout_cache_interval,

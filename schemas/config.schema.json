@@ -217,6 +217,10 @@
       "default": 50,
       "description": "The max number of characters held in memory for regex matching"
     },
+    "suggestion_prefix": {
+      "type": "string",
+      "description": "Text that starts the suggestions, such as \">\": the matches whose trigger starts with what follows are shown, the arrow keys select one, and Tab or Enter expands it. Unset disables the suggestions. Needs a UI that supports them, such as espanso-win."
+    },
     "post_search_delay": {
       "type": "number",
       "default": 200,

@@ -102,6 +102,8 @@ pub enum EventType {
     DisplaySecureInputTroubleshoot,
     ShowConfigFolder,
     ShowSearchBar,
+    /// The user chose this trigger among the suggestions.
+    SuggestionSelected(String),
     ShowText(ui::ShowTextEvent),
     ShowLogs,
 

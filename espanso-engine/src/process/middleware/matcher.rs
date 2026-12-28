@@ -202,7 +202,7 @@ fn is_event_of_interest(event_type: &EventType) -> bool {
         }
         EventType::Keyboard(_) => false,
         EventType::Mouse(mouse_event) => mouse_event.status == Status::Pressed,
-        EventType::MatchInjected => true,
+        EventType::MatchInjected | EventType::SuggestionSelected(_) => true,
         _ => false,
     }
 }
@@ -233,7 +233,8 @@ fn is_invalidating_event(event_type: &EventType) -> bool {
                 | Key::PageUp
                 | Key::Escape
         ),
-        EventType::Mouse(_) => true,
+        // The typed text is replaced by the chosen suggestion
+        EventType::Mouse(_) | EventType::SuggestionSelected(_) => true,
         _ => false,
     }
 }

@@ -58,5 +58,6 @@ generate_patchable_config!(
   x11_use_xclip_backend -> bool,
   x11_use_xdotool_backend -> bool,
   max_regex_buffer_size -> usize,
+  suggestion_prefix -> Option<String>,
   keyboard_layout -> Option<RMLVOConfig>
 );

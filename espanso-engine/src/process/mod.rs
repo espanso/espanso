@@ -55,6 +55,7 @@ pub use middleware::open_config::ConfigPathProvider;
 pub use middleware::render::{Renderer, RendererError};
 pub use middleware::search::MatchProvider;
 pub use middleware::stats::{set_global_recorder, StatsRecord, StatsRecorder};
+pub use middleware::suggest::SuggestionHandler;
 pub use middleware::suppress::EnabledStatusProvider;
 pub use middleware::undo::UndoEnabledProvider;
 
@@ -79,6 +80,7 @@ pub fn default<'a, MatcherState>(
     match_resolver: &'a dyn MatchResolver,
     notification_manager: &'a dyn NotificationManager,
     alt_code_synth_enabled_provider: &'a dyn AltCodeSynthEnabledProvider,
+    suggestion_handler: &'a dyn SuggestionHandler,
 ) -> impl Processor + 'a {
     default::DefaultProcessor::new(
         matchers,
@@ -100,5 +102,6 @@ pub fn default<'a, MatcherState>(
         match_resolver,
         notification_manager,
         alt_code_synth_enabled_provider,
+        suggestion_handler,
     )
 }

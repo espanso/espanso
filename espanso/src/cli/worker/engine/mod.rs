@@ -90,6 +90,7 @@ pub fn initialize_and_spawn(
     use_evdev_backend: bool,
     start_reason: Option<String>,
     ipc_event_receiver: Receiver<EventType>,
+    ipc_event_sender: Sender<EventType>,
     worker_state: Arc<WorkerState>,
 ) -> Result<JoinHandle<ExitMode>> {
     let handle = std::thread::Builder::new()
@@ -120,6 +121,11 @@ pub fn initialize_and_spawn(
             let modulo_search_ui =
                 crate::gui::modulo::search::ModuloSearchUI::new(&modulo_manager, &config_manager);
             let modulo_text_ui = crate::gui::modulo::textview::ModuloTextUI::new(&modulo_manager);
+            let modulo_suggest_ui = crate::gui::modulo::suggest::ModuloSuggestUI::new(
+                default_config.suggestion_prefix(),
+                process::middleware::render::MatchProvider::matches(&match_cache).into_iter(),
+                ipc_event_sender,
+            );
 
             let context: Box<dyn Context> = Box::new(super::context::DefaultContext::new(
                 &config_manager,
@@ -262,6 +268,7 @@ pub fn initialize_and_spawn(
                 &combined_match_cache,
                 &notification_manager,
                 &config_manager,
+                &modulo_suggest_ui,
             );
 
             let event_injector = EventInjectorAdapter::new(&*injector, &config_manager);

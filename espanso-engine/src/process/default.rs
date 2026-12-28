@@ -35,11 +35,12 @@ use super::{
         open_config::ConfigPathProvider,
         render::RenderMiddleware,
         stats::StatsMiddleware,
+        suggest::SuggestMiddleware,
     },
     AltCodeSynthEnabledProvider, DisableOptions, EnabledStatusProvider, MatchFilter,
     MatchInfoProvider, MatchProvider, MatchResolver, MatchSelector, Matcher,
     MatcherMiddlewareConfigProvider, Middleware, ModifierStateProvider, Multiplexer,
-    NotificationManager, PathProvider, Processor, Renderer, UndoEnabledProvider,
+    NotificationManager, PathProvider, Processor, Renderer, SuggestionHandler, UndoEnabledProvider,
 };
 use crate::{
     event::{Event, EventType},
@@ -80,6 +81,7 @@ impl<'a> DefaultProcessor<'a> {
         match_resolver: &'a dyn MatchResolver,
         notification_manager: &'a dyn NotificationManager,
         alt_code_synth_enabled_provider: &'a dyn AltCodeSynthEnabledProvider,
+        suggestion_handler: &'a dyn SuggestionHandler,
     ) -> Self {
         Self {
             event_queue: VecDeque::new(),
@@ -94,6 +96,11 @@ impl<'a> DefaultProcessor<'a> {
                     matchers,
                     matcher_options_provider,
                     modifier_state_provider,
+                )),
+                Box::new(SuggestMiddleware::new(
+                    suggestion_handler,
+                    match_resolver,
+                    enabled_status_provider,
                 )),
                 Box::new(MatchExecRequestMiddleware::new(match_resolver)),
                 Box::new(SuppressMiddleware::new(enabled_status_provider)),
