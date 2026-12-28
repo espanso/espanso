@@ -126,9 +126,9 @@ LRESULT CALLBACK ui_window_procedure(HWND window, unsigned int msg, WPARAM wp,
 
         // Free the tray icons
         for (int i = 0; i < variables->options.icon_paths_count; i++) {
-            DeleteObject(variables->g_icons[i]);
+            DestroyIcon(variables->g_icons[i]);
             if (variables->g_light_icons[i]) {
-                DeleteObject(variables->g_light_icons[i]);
+                DestroyIcon(variables->g_light_icons[i]);
             }
         }
 
@@ -166,7 +166,7 @@ LRESULT CALLBACK ui_window_procedure(HWND window, unsigned int msg, WPARAM wp,
     case APPWM_UPDATE_TRAY_ICON: // Request to update the tray icon
     {
         int32_t index = (int32_t)lp;
-        if (index >= variables->options.icon_paths_count) {
+        if (index < 0 || index >= variables->options.icon_paths_count) {
             break;
         }
 
@@ -281,14 +281,14 @@ void *ui_initialize(void *_self, UIOptions _options, int32_t *error_code) {
             for (int i = 0; i < variables->options.icon_paths_count; i++) {
                 variables->g_icons[i] = (HICON)LoadImage(
                     NULL, variables->options.icon_paths[i], IMAGE_ICON, 0, 0,
-                    LR_DEFAULTCOLOR | LR_SHARED | LR_DEFAULTSIZE |
+                    LR_DEFAULTCOLOR | LR_DEFAULTSIZE |
                         LR_LOADFROMFILE);
 
                 if (variables->options.light_icon_paths[i][0] != L'\0') {
                     variables->g_light_icons[i] = (HICON)LoadImage(
                         NULL, variables->options.light_icon_paths[i],
                         IMAGE_ICON, 0, 0,
-                        LR_DEFAULTCOLOR | LR_SHARED | LR_DEFAULTSIZE |
+                        LR_DEFAULTCOLOR | LR_DEFAULTSIZE |
                             LR_LOADFROMFILE);
                 }
             }
