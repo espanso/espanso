@@ -17,13 +17,38 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use std::fs::{File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{ensure, Context, Result};
 use clap::{App, Arg, ArgMatches, SubCommand};
-use espanso_config::edit::{add_match, remove_matches, NewMatch};
+use espanso_config::edit::{add_match, remove_match_at, remove_matches_with_rev, NewMatch};
+use fs2::FileExt;
 
 use crate::path::Paths;
+
+struct MatchEditLock(File);
+
+impl Drop for MatchEditLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+fn acquire_edit_lock(paths: &Paths) -> Result<MatchEditLock> {
+    std::fs::create_dir_all(&paths.runtime)?;
+    let lock_path = paths.runtime.join("espanso-match-edit.lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("failed to open lock file {}", lock_path.display()))?;
+    file.lock_exclusive()
+        .with_context(|| format!("failed to lock {}", lock_path.display()))?;
+    Ok(MatchEditLock(file))
+}
 
 fn flag(name: &'static str, short: Option<char>, help: &'static str) -> Arg<'static> {
     let arg = Arg::with_name(name).long(name).help(help);
@@ -74,8 +99,27 @@ pub(crate) fn remove_subcommand() -> App<'static> {
         .about("Remove a trigger or match from a match file")
         .arg(
             flag("trigger", Some('t'), "Trigger or regex to remove")
-                .required(true)
+                .required_unless("index")
+                .conflicts_with("index")
                 .takes_value(true),
+        )
+        .arg(
+            flag(
+                "index",
+                None,
+                "0-based match index from 'espanso match list -f <file> --json' (requires --rev)",
+            )
+            .conflicts_with_all(&["trigger", "all"])
+            .requires("rev")
+            .takes_value(true),
+        )
+        .arg(
+            flag(
+                "rev",
+                None,
+                "Expected file revision from 'espanso match list -f <file> --json'",
+            )
+            .takes_value(true),
         )
         .arg(file_arg())
         .arg(flag(
@@ -87,6 +131,7 @@ pub(crate) fn remove_subcommand() -> App<'static> {
 
 pub fn add_main(cli_args: &ArgMatches, paths: &Paths) -> Result<()> {
     let (target, _) = resolve_match_file(paths, cli_args.value_of("file"), false)?;
+    let _lock = acquire_edit_lock(paths)?;
     let entry = NewMatch {
         label: cli_args.value_of("label").map(ToString::to_string),
         triggers: cli_args
@@ -106,11 +151,29 @@ pub fn add_main(cli_args: &ArgMatches, paths: &Paths) -> Result<()> {
 }
 
 pub fn remove_main(cli_args: &ArgMatches, paths: &Paths) -> Result<()> {
+    let (target, _) = resolve_match_file(paths, cli_args.value_of("file"), false)?;
+    let _lock = acquire_edit_lock(paths)?;
+    if let Some(raw_index) = cli_args.value_of("index") {
+        let index: usize = raw_index.parse().with_context(|| {
+            format!("invalid --index '{raw_index}': expected a non-negative integer")
+        })?;
+        let rev = cli_args
+            .value_of("rev")
+            .context("--rev is required with --index")?;
+        remove_match_at(&target, index, rev)?;
+        println!("Removed match at index {index} from {}", target.display());
+        return Ok(());
+    }
+
     let needle = cli_args
         .value_of("trigger")
-        .context("--trigger is required")?;
-    let (target, _) = resolve_match_file(paths, cli_args.value_of("file"), false)?;
-    let removed = remove_matches(&target, needle, cli_args.is_present("all"))?;
+        .context("--trigger or --index is required")?;
+    let removed = remove_matches_with_rev(
+        &target,
+        needle,
+        cli_args.is_present("all"),
+        cli_args.value_of("rev"),
+    )?;
     println!(
         "Removed '{needle}' from {removed} match entry(ies) in {}",
         target.display()
@@ -451,5 +514,86 @@ mod tests {
             )
             .is_err());
         }
+    }
+
+    #[test]
+    fn cli_remove_by_index_and_rev_flags() {
+        use espanso_config::edit::{file_rev, RevConflictError};
+
+        let dir = TempDir::new("cli_match_remove_index").unwrap();
+        let paths = test_paths(dir.path());
+        let file = dir.path().join("match").join("base.yml");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let yaml = "matches:\n  - trigger: \":dup\"\n    replace: \"first\"\n  - trigger: \":dup\"\n    replace: \"second\"\n";
+        std::fs::write(&file, yaml).unwrap();
+        let run = |cmd: &str| {
+            let m = remove_subcommand().get_matches_from(cmd.split_whitespace());
+            remove_main(&m, &paths)
+        };
+        let is_conflict = |r: &Result<()>| {
+            r.as_ref()
+                .err()
+                .is_some_and(|e| e.downcast_ref::<RevConflictError>().is_some())
+        };
+
+        for bad in [
+            "remove",
+            "remove --index 0",
+            "remove --index 0 --rev sha256:aa -t :dup",
+            "remove --index 0 --rev sha256:aa --all",
+        ] {
+            assert!(remove_subcommand()
+                .try_get_matches_from(bad.split_whitespace())
+                .is_err());
+        }
+
+        let rev0 = file_rev(yaml.as_bytes());
+        assert!(run(&format!("remove -f base.yml --index abc --rev {rev0}")).is_err());
+        run(&format!("remove -f base.yml --index 0 --rev {rev0}")).unwrap();
+        let after = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            !after.contains("first") && after.contains("second"),
+            "{after}"
+        );
+
+        // Stale rev fails with RevConflictError; read-only package fails before rev check
+        assert!(is_conflict(&run(&format!(
+            "remove -f base.yml --index 0 --rev {rev0}"
+        ))));
+        let pkg = paths.packages.join("demo").join("package.yml");
+        std::fs::create_dir_all(pkg.parent().unwrap()).unwrap();
+        std::fs::write(&pkg, yaml).unwrap();
+        let pkg_args = remove_subcommand().get_matches_from([
+            "remove",
+            "-f",
+            pkg.to_str().unwrap(),
+            "--index",
+            "0",
+            "--rev",
+            "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        ]);
+        let pkg_res = remove_main(&pkg_args, &paths);
+        assert!(pkg_res.is_err() && !is_conflict(&pkg_res));
+
+        // Concurrent removals with the same rev serialize: one succeeds, the rest conflict
+        let race = dir.path().join("match").join("race.yml");
+        let race_yaml = "matches:\n  - trigger: \":a\"\n    replace: \"1\"\n  - trigger: \":b\"\n    replace: \"2\"\n  - trigger: \":c\"\n    replace: \"3\"\n";
+        std::fs::write(&race, race_yaml).unwrap();
+        let race_rev = file_rev(race_yaml.as_bytes());
+        let results: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..3)
+                .map(|i| {
+                    let (paths, rev) = (paths.clone(), race_rev.clone());
+                    s.spawn(move || {
+                        let cmd = format!("remove -f race.yml --index {i} --rev {rev}");
+                        let m = remove_subcommand().get_matches_from(cmd.split_whitespace());
+                        remove_main(&m, &paths)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|r| is_conflict(r)).count(), 2);
     }
 }
