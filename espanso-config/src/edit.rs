@@ -27,6 +27,7 @@ use anyhow::{anyhow, bail, ensure, Context, Result};
 use regex::Regex;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 use yaml_edit::{AsYaml, Document, Mapping, ScalarValue, Sequence, SyntaxKind, YamlFile, YamlNode};
 
 use crate::matches::group::loader::yaml::parse::{YAMLMatch, YAMLMatchGroup};
@@ -54,6 +55,13 @@ pub struct InspectedMatch {
 pub struct InspectedMatchFile {
     pub rev: String,
     pub matches: Vec<InspectedMatch>,
+}
+
+#[derive(Debug, Error)]
+#[error("the file rev doesn't match (expected '{expected}', actual '{actual}'); are you sure you are reading the updated file?")]
+pub struct RevConflictError {
+    pub expected: String,
+    pub actual: String,
 }
 
 #[must_use]
@@ -179,8 +187,17 @@ pub fn add_match(path: &Path, entry: &NewMatch, force: bool) -> Result<()> {
 }
 
 pub fn remove_matches(path: &Path, needle: &str, remove_all: bool) -> Result<usize> {
+    remove_matches_with_rev(path, needle, remove_all, None)
+}
+
+pub fn remove_matches_with_rev(
+    path: &Path,
+    needle: &str,
+    remove_all: bool,
+    expected_rev: Option<&str>,
+) -> Result<usize> {
     ensure!(!needle.is_empty(), "trigger cannot be empty");
-    let (has_bom, original) = read_yaml(path, false)?;
+    let (has_bom, original) = read_yaml_checked(path, false, expected_rev)?;
     let body = original.as_str();
 
     let matches = YAMLMatchGroup::parse_from_str(body)?
@@ -206,7 +223,8 @@ pub fn remove_matches(path: &Path, needle: &str, remove_all: bool) -> Result<usi
         indices.len()
     );
 
-    let doc = Document::from_str(body).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let file = YamlFile::from_str(body).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let doc = file.document().context("missing YAML document")?;
     let seq = doc
         .get_sequence("matches")
         .context("missing 'matches' sequence")?;
@@ -215,8 +233,54 @@ pub fn remove_matches(path: &Path, needle: &str, remove_all: bool) -> Result<usi
         remove_match_entry(&seq, idx, &matches[idx], needle)?;
     }
 
-    validate_and_write(path, has_bom, doc.to_string())?;
+    validate_and_write(path, has_bom, file.to_string())?;
     Ok(indices.len())
+}
+
+pub fn remove_match_at(path: &Path, index: usize, expected_rev: &str) -> Result<()> {
+    let (has_bom, original) = read_yaml_checked(path, false, Some(expected_rev))?;
+    let body = original.as_str();
+
+    let matches = YAMLMatchGroup::parse_from_str(body)
+        .with_context(|| format!("failed to parse {}", path.display()))?
+        .matches
+        .unwrap_or_default();
+    ensure!(
+        index < matches.len(),
+        "match index {} out of range ({} has {} match(es))",
+        index,
+        path.display(),
+        matches.len()
+    );
+
+    let file = YamlFile::from_str(body).map_err(|e| anyhow!("{}: {e}", path.display()))?;
+    let doc = file.document().context("missing YAML document")?;
+    let seq = doc
+        .get_sequence("matches")
+        .context("missing 'matches' sequence")?;
+    ensure!(seq.len() == matches.len(), "sequence length mismatch");
+    let node = seq.get(index).context("missing match entry")?;
+    ensure!(
+        !entry_has_anchor(&node),
+        "cannot remove anchored match entry at index {}",
+        index
+    );
+    seq.remove(index);
+
+    validate_and_write(path, has_bom, file.to_string())
+}
+
+fn entry_has_anchor(node: &YamlNode) -> bool {
+    let root = node.as_node().map(|n| match n.parent() {
+        Some(p) if p.kind() != SyntaxKind::SEQUENCE => p,
+        _ => n.clone(),
+    });
+    root.is_some_and(|r| {
+        r.descendants_with_tokens().any(|c| {
+            c.kind() == SyntaxKind::ANCHOR
+                && c.parent().map(|q| q.kind()) != Some(SyntaxKind::SCALAR)
+        })
+    })
 }
 
 fn remove_match_entry(seq: &Sequence, idx: usize, entry: &YAMLMatch, needle: &str) -> Result<()> {
@@ -284,15 +348,58 @@ fn remove_match_entry(seq: &Sequence, idx: usize, entry: &YAMLMatch, needle: &st
 }
 
 fn read_yaml(path: &Path, allow_missing: bool) -> Result<(bool, String)> {
+    read_yaml_checked(path, allow_missing, None)
+}
+
+fn read_yaml_checked(
+    path: &Path,
+    allow_missing: bool,
+    expected_rev: Option<&str>,
+) -> Result<(bool, String)> {
     if allow_missing && !path.exists() {
         return Ok((false, String::new()));
     }
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let bytes = fs::read(path).with_context(|| format!("failed to read {}", path.display()))?;
+    if let Some(rev) = expected_rev {
+        verify_rev(&bytes, rev)?;
+    }
+    let raw = String::from_utf8(bytes)
+        .with_context(|| format!("{} is not valid UTF-8", path.display()))?;
     Ok(match raw.strip_prefix('\u{FEFF}') {
         Some(rest) => (true, rest.to_string()),
         None => (false, raw),
     })
+}
+
+fn verify_rev(bytes: &[u8], expected: &str) -> Result<()> {
+    let is_lower_hex = |s: &str| s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let valid_shape = expected
+        .split_once(':')
+        .is_some_and(|(alg, digest)| match alg {
+            "sha256" => digest.len() == 64 && is_lower_hex(digest),
+            "" => false,
+            _ => {
+                !digest.is_empty()
+                    && alg.bytes().all(|b| {
+                        b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'
+                    })
+                    && is_lower_hex(digest)
+            }
+        });
+    ensure!(
+        valid_shape,
+        "invalid rev '{}': pass the 'rev' value returned by 'espanso match list -f <file> --json'",
+        expected
+    );
+    let actual = file_rev(bytes);
+    if expected != actual {
+        return Err(RevConflictError {
+            expected: expected.to_string(),
+            actual,
+        }
+        .into());
+    }
+    Ok(())
 }
 
 fn single_seq(item: Mapping) -> Sequence {
@@ -926,5 +1033,118 @@ mod tests {
             f.matches[0].raw_yaml,
             "{ trigger: \":a\",\n    replace: \"b\" }"
         );
+    }
+
+    #[test]
+    fn remove_match_at_checks_rev_and_preserves_formatting() {
+        let dir = TempDir::new("edit_remove_index").unwrap();
+        let path = dir.path().join("base.yml");
+        let src = "\u{FEFF}%YAML 1.2\r\n# Stream note\r\n---\r\nmatches:\r\n  # First\r\n  - trigger: \":dup\"\r\n    replace: \"one\" # inline\r\n  - form: \"Hi [[name]]\"\r\n  - trigger: \":dup\"\r\n    replace: |+\r\n      two\r\n\r\n";
+        fs::write(&path, src).unwrap();
+
+        let rev0 = inspect_match_file(&path).unwrap().rev;
+        // Remove duplicate at index 0 and keep index 1 (form) + index 2 (:dup)
+        remove_match_at(&path, 0, &rev0).unwrap();
+        let rev1 = inspect_match_file(&path).unwrap().rev;
+        assert_ne!(rev1, rev0);
+        let raw1 = fs::read_to_string(&path).unwrap();
+        assert!(
+            raw1.starts_with('\u{FEFF}')
+                && raw1.contains("%YAML 1.2")
+                && raw1.contains("# Stream note")
+                && raw1.contains("# First"),
+            "{raw1}"
+        );
+        let m1 = load(&path);
+        assert_eq!(m1.len(), 2);
+        assert_eq!(m1[0].form.as_deref(), Some("Hi [[name]]"));
+        assert_eq!(m1[1].trigger.as_deref(), Some(":dup"));
+
+        let is_conflict = |e: &anyhow::Error| e.downcast_ref::<RevConflictError>().is_some();
+
+        // Stale rev returns RevConflictError even when index is now out of range
+        let stale = remove_match_at(&path, 2, &rev0).unwrap_err();
+        assert!(is_conflict(&stale) && stale.to_string().contains("the file rev doesn't match"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), raw1);
+
+        // Malformed, truncated, or uppercased revs and out-of-range index return regular errors
+        let upper_rev = format!("sha256:{}", rev1["sha256:".len()..].to_uppercase());
+        for bad_rev in [
+            "",
+            "not-a-rev",
+            "sha256:",
+            ":abc",
+            "sha256:0000",
+            "SHA256:0000000000000000000000000000000000000000000000000000000000000000",
+            upper_rev.as_str(),
+        ] {
+            let err = remove_match_at(&path, 0, bad_rev).unwrap_err();
+            assert!(
+                !is_conflict(&err)
+                    && err
+                        .to_string()
+                        .contains(&format!("invalid rev '{bad_rev}'"))
+            );
+        }
+        let oob = remove_match_at(&path, 9, &rev1).unwrap_err();
+        assert!(!is_conflict(&oob) && oob.to_string().contains("match index 9"));
+
+        // Remove trigger-less form entry by index, then remove last entry with optional rev on --trigger
+        remove_match_at(&path, 0, &rev1).unwrap();
+        let rev2 = inspect_match_file(&path).unwrap().rev;
+        assert_eq!(load(&path).len(), 1);
+        assert!(is_conflict(
+            &remove_matches_with_rev(&path, ":dup", false, Some(&rev1)).unwrap_err()
+        ));
+        assert_eq!(
+            remove_matches_with_rev(&path, ":dup", false, Some(&rev2)).unwrap(),
+            1
+        );
+        assert!(load(&path).is_empty());
+
+        // Flow sequence removal down to empty
+        let flow = dir.path().join("flow.yml");
+        fs::write(
+            &flow,
+            "matches: [{ trigger: \":a\", replace: \"1\" }, { trigger: \":b\", replace: \"2\" }]\n",
+        )
+        .unwrap();
+        remove_match_at(&flow, 0, &inspect_match_file(&flow).unwrap().rev).unwrap();
+        assert_eq!(load(&flow)[0].trigger.as_deref(), Some(":b"));
+        remove_match_at(&flow, 0, &inspect_match_file(&flow).unwrap().rev).unwrap();
+        assert!(load(&flow).is_empty());
+
+        // Aliased matches and anchored entries fail closed without modifying file
+        for (name, content) in [
+            ("aliased.yml", "_m: &m\n  - trigger: \":a\"\n    replace: \"1\"\nmatches: *m\n"),
+            ("anchored_block.yml", "matches:\n  - &a\n    trigger: \":a\"\n    replace: \"1\"\n  - *a\n"),
+            ("anchored_nested.yml", "matches:\n  - trigger: \":a\"\n    replace: &r \"1\"\n  - trigger: \":b\"\n    replace: *r\n"),
+            ("anchored_block_scalar.yml", "matches:\n  - replace: |2\n        hi\n    trigger: &e \":a\"\n  - trigger: *e\n    replace: \"2\"\n"),
+            ("anchored_flow.yml", "matches: [&a { trigger: \":a\", replace: \"1\" }, *a]\n"),
+        ] {
+            let p = dir.path().join(name);
+            fs::write(&p, content).unwrap();
+            assert!(remove_match_at(&p, 0, &file_rev(content.as_bytes())).is_err(), "{name}");
+            assert_eq!(fs::read_to_string(&p).unwrap(), content, "{name}");
+        }
+
+        // Literal '&' in quoted strings, plain scalars, comments, and unanchored flow sibling work
+        let literal_amp = dir.path().join("amp.yml");
+        let amp_src = "matches:\n  - trigger: \"&a\"\n    replace: \"1 & 2\" # comment &x\n  - trigger: \":b\"\n    replace: a\n      &z\n";
+        fs::write(&literal_amp, amp_src).unwrap();
+        remove_match_at(&literal_amp, 0, &file_rev(amp_src.as_bytes())).unwrap();
+        remove_match_at(
+            &literal_amp,
+            0,
+            &inspect_match_file(&literal_amp).unwrap().rev,
+        )
+        .unwrap();
+        assert!(load(&literal_amp).is_empty());
+
+        let flow_sibling = dir.path().join("flow_sibling.yml");
+        let fs_src = "matches: [&a { trigger: \":a\", replace: \"1\" }, { trigger: \":b\", replace: \"2\" }]\n";
+        fs::write(&flow_sibling, fs_src).unwrap();
+        remove_match_at(&flow_sibling, 1, &file_rev(fs_src.as_bytes())).unwrap();
+        assert_eq!(load(&flow_sibling).len(), 1);
     }
 }

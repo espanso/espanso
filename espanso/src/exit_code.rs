@@ -57,6 +57,10 @@ pub const PACKAGE_LIST_FAILED: i32 = 4;
 pub const PACKAGE_UPDATE_FAILED: i32 = 5;
 pub const PACKAGE_UPDATE_PARTIAL_FAILURE: i32 = 6;
 
+pub const MATCH_SUCCESS: i32 = 0;
+pub const MATCH_FAILURE: i32 = 1;
+pub const MATCH_REV_CONFLICT: i32 = 2;
+
 #[allow(dead_code)]
 pub const UNEXPECTED_RUN_AS_ROOT: i32 = 42;
 

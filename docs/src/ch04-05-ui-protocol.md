@@ -444,10 +444,35 @@ Without `-f`, `espanso match list --json` keeps returning the flat active array.
 
 `-f` cannot be combined with `--class`, `--title`, or `--exec`.
 
+### Removing a match by index (`espanso match remove`)
+
+```console
+espanso match remove -f base.yml --index 0 --rev sha256:9f2c...
+espanso match remove -f /path/to/espanso/match/base.yml --index 0 --rev sha256:9f2c...
+```
+
+Removes the entire entry at the 0-based `--index` returned by
+`espanso match list -f <file> --json`, preserving surrounding comments and
+formatting.
+
+- `--rev` is **required** with `--index` (and optional with `--trigger`), and
+  must match the opaque `rev` token from `espanso match list -f <file> --json`.
+- `--index` cannot be combined with `--trigger` or `--all`.
+- Read-only package files (`readonly: true`, under `packages/`) are rejected.
+
+Exit codes for `espanso match remove`:
+
+| Exit code | Constant             | Meaning                                                        |
+| --------- | -------------------- | -------------------------------------------------------------- |
+| `0`       | `MATCH_SUCCESS`      | Match removed                                                  |
+| `2`       | `MATCH_REV_CONFLICT` | File changed on disk (`--rev` mismatch); file is untouched — reload with `espanso match list -f <file> --json` and locate the entry again (indices may have shifted) |
+| `1`       | `MATCH_FAILURE`      | Invalid arguments, malformed `--rev`, out-of-range `--index`, read-only package file, anchored match entry, parse error, or I/O error |
+
 ## Changing the protocol
 
 1. Change the structs in `espanso/src/gui/modulo/` (or `espanso/src/cli/service/status.rs`
-   for `status --json`, or `espanso/src/cli/match_cli/list.rs` for `match list -f --json`),
+   for `status --json`, `espanso/src/cli/match_cli/list.rs` for `match list -f --json`,
+   or `espanso/src/cli/match_cli/edit.rs` / `espanso/src/exit_code.rs` for match edits),
    and their tests.
 2. Update this page in the same PR.
 3. If the change isn't just a new optional field, increase `PROTOCOL_VERSION` in
